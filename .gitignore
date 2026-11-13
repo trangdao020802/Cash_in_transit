@@ -1,0 +1,10 @@
+.vercel/
+.env
+.env.*
+node_modules/
+__pycache__/
+*.xlsx
+*.xlsm
+*.ods
+*.csv
+*.tsv

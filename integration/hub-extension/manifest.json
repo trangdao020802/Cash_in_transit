@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "ZHN · Kết nối Hub",
+  "version": "1.6.0",
+  "description": "Nạp CashToBank, InvoiceDetail và tiền chuyển kỳ từ Apollo Hub vào ZHN.",
+  "permissions": ["scripting"],
+  "host_permissions": ["https://hub24.apollo.vn/*"],
+  "background": {"service_worker": "background.js", "type": "module"},
+  "content_scripts": [{
+    "matches": [
+      "https://zhn-doi-soat-hub-gl.quanghuym24.chatgpt.site/*",
+      "https://zhn-doi-soat-hub-gl.vercel.app/*"
+    ],
+    "js": ["zhn-bridge.js"],
+    "run_at": "document_idle"
+  }]
+}
