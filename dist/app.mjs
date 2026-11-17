@@ -47,7 +47,7 @@ const sourceTypes = {
   hubOpening: {name: 'Tiền chuyển kỳ trước', icon: 'diff', shade: 'blue', desc: 'Reconciliation Report · North'}
 };
 const overviewTabs = {review: 'Tất cả', 'missing-invoice': 'Thiếu mã HĐ', mismatch: 'Lệch tiền', transfer: 'Chuyển kỳ'};
-const attention = row => !['matched', 'event'].includes(row.status);
+const attention = row => !['matched', 'event', 'prior-cash'].includes(row.status);
 const content = document.querySelector('#content');
 const drawer = document.querySelector('#detail');
 const detailContent = document.querySelector('#detail-content');
@@ -444,7 +444,8 @@ function matchesPosting(row, query) {
 }
 
 const postingColumns = [
-  {label: 'Account Code (GL)', value: (_, line) => line && (line.side === 'D' ? 'Nợ ' : 'Có ') + line.account, posting: true},
+  {label: 'Vế', value: (_, line) => line && (line.side === 'D' ? 'Nợ' : 'Có'), posting: true},
+  {label: 'Account Code (GL)', value: (_, line) => line?.account, posting: true},
   {label: 'Description (MAIN_DESC)', value: (row, line) => (line ?? row.ctbDescription)?.mainDesc, kind: 'text', width: 34, posting: true},
   {label: 'VN_DESC1 (CTB)', value: (row, line) => (line ?? row.ctbDescription)?.vnDesc1, kind: 'text', width: 30, posting: true},
   {label: 'Transaction Date (GL)', value: (_, line) => line?.date, kind: 'date', posting: true},
@@ -492,8 +493,8 @@ const checkDetailColumns = [
   column('BR RUN112', 'glRef', 'mono'),
   column('Hóa đơn RUN112', 'glInvoice', 'mono'),
   column('Chênh 112 (₫)', 'delta112', 'money'), column('131 còn lại (₫)', 'delta131', 'money'),
-  column('Có 338801 (₫)', 'gl801', 'money'), column('Nợ 338801 (₫)', 'debit801', 'money'),
-  column('Có 338701 hóa đơn (₫)', 'gl701', 'money'), ...postingColumns,
+  column('Có 338801 khi thu (₫)', 'gl801', 'money'), column('Nợ 338801 điều chỉnh (₫)', 'debit801', 'money'),
+  column('Có 338801 hóa đơn (₫)', 'invoice801', 'money'), ...postingColumns,
   {label: 'Ghi chú', width: 56, value: row => row.notes},
   {label: 'Dòng nguồn / JN', width: 42, value: row => row.sourceHint}
 ];
@@ -501,7 +502,7 @@ const checkDetailColumns = [
 const checkLabels = {
   mismatch: 'Lệch số liệu', 'missing-invoice': 'Thiếu mã hóa đơn', 'gl-invoice-missing': 'Thiếu hóa đơn trên GL',
   mapping: 'Cần kiểm liên kết', transfer: 'Hóa đơn kỳ trước', 'prior-cash': 'Đã điều chỉnh tiền thu kỳ trước',
-  'prior-cash-review': 'Cần kiểm điều chỉnh', 'cash-on-hold': 'Thu chờ hóa đơn', 'invoice-only': 'Hóa đơn chưa ghép BR'
+  'prior-cash-review': 'Cần kiểm thu kỳ trước', 'cash-on-hold': 'Thu chờ hóa đơn', 'invoice-only': 'Hóa đơn chưa ghép BR'
 };
 const checkLabel = status => checkLabels[status] ?? statuses[status].text;
 
@@ -521,7 +522,7 @@ function checkDisplay(row) {
   const delta = hub === null || gl === null ? null : gl - hub;
   let issue = '';
   if (row.status === 'mismatch' && !delta) {
-    if (row.deltaInvoice) issue = 'Kiểm bút toán hóa đơn';
+    if (row.deltaInvoice || row.invoiceAccountIssue) issue = 'Kiểm bút toán hóa đơn';
     else if (row.hubInvoiceGross != null && row.invoiceDebit != null && row.hubInvoiceGross !== row.invoiceDebit) issue = 'Kiểm tổng tiền hóa đơn';
     else issue = 'Kiểm bút toán thu tiền';
   }
@@ -822,13 +823,14 @@ function renderGuide() {
     '<li>BR kỳ này có hóa đơn kỳ trước được đánh dấu <strong>Tiền đang chuyển</strong>. Bảng chi tiết ghi thêm chênh tiền hoặc lỗi mapping nếu phát sinh.</li>' +
     '<li>Hai nguồn cùng <code>Material / OTHE01</code> được loại khỏi học phí. Bút toán đối chiếu là Nợ 112 / Có 338801.</li>' +
     '<li>CTB ghi Nợ 112 / Có 131 theo L07. CR01 ghi Nợ 131 / Có 338702. Khi mã tài khoản CR01 trống, lấy vế Có của bút toán cân và loại VAT nhận diện từ L06.</li>' +
-    '<li>Thu kỳ trước, hóa đơn kỳ này: tra Nợ 131 / Có 338701 và bút toán điều chỉnh tay Nợ 338801 / Có 131. Thu kỳ này chưa xuất hóa đơn: kiểm bút toán Nợ 112 / Có 338801.</li>' +
-    '<li>Tiền thực tế kỳ này lấy Nợ 112 học phí trừ tiền của hóa đơn kỳ trước và các khoản thu đã treo 338801. Số Hub lấy Có 338702 CR01 trừ Nợ 113 cuối kỳ theo hồ sơ hoặc JN cuối kỳ đã cấu hình.</li>' +
+    '<li>Thu kỳ trước, hóa đơn kỳ này ghi Nợ 131 / Có 338801. Bút toán điều chỉnh lập tay ghi Nợ 338801 / Có 131 cùng L07.</li>' +
+    '<li>Thu kỳ này chưa xuất hóa đơn thì sửa tay bút toán thu thành Nợ 112 / Có 338801.</li>' +
+    '<li>Tiền thực tế kỳ này bằng Nợ 112 học phí trừ tiền chuyển kỳ trước vừa về và khoản thu đã treo Có 338801. Số Hub bằng Có 338702 CR01 của CRM + RETAIL trừ Nợ 113 cuối kỳ.</li>' +
     '</ul></section><section class="panel guide-panel"><h2>Tiền đang chuyển và nguồn bổ sung</h2>' +
     '<p>Reconciliation Report lấy hóa đơn kỳ trước có VAT Invoice No. Tiền treo đầu kỳ gồm các khoản có Transaction date trống hoặc từ đầu kỳ này trở đi. Ngày giao dịch thuộc kỳ này được tính là tiền đã về.</p>' +
     '<p>Final tra CTB của hai kỳ theo Center, ngày và số hóa đơn để lấy L07 và BR. Rê chuột hoặc dùng Tab vào ô dữ liệu GL để xem JN.</p>' +
     '</section><section class="panel guide-panel"><h2>Lưu và xuất kết quả</h2>' +
-    '<p>Tệp được tính và lưu trên trình duyệt này. Nút Xuất Excel tạo tệp .xlsx theo cột và phạm vi đang xem. File Final có bảng tổng hợp và bảng chi tiết chuyển kỳ.</p>' +
+    '<p>Tệp được tính và lưu trên trình duyệt này. Xuất Excel trong CHECK để lấy bảng kết quả và từng vế bút toán. File Final có bảng tổng hợp và bảng chi tiết chuyển kỳ.</p>' +
     '</section></div>';
 }
 
@@ -869,6 +871,25 @@ function render() {
   }
 }
 
+const entryColumns = [
+  {label: 'Vế', value: line => line.side === 'D' ? 'Nợ' : 'Có'},
+  column('Tài khoản', 'account', 'mono'),
+  column('Ngày giao dịch', 'date', 'date'),
+  column('Số tiền (₫)', 'value', 'money')
+];
+
+function renderCheckEntries(entries) {
+  if (!entries.length) return '';
+  return '<section class="detail-card detail-postings"><h3>Bút toán Nợ / Có</h3>' + entries.map(({title, origin, lines}) => {
+    const tone = origin.startsWith('Cần') || origin.startsWith('Sửa') ? 'amber' : origin.includes('RUN112') ? 'green' : 'blue';
+    return '<div class="entry"><header><h4>' + esc(title) + '</h4><span class="pill ' + tone + '">' + esc(origin) + '</span></header>' +
+      '<div class="table-scroll" tabindex="0" aria-label="' + esc(title + ' · ' + origin) + '"><table class="entry-table">' +
+      '<thead><tr>' + columnHeadings(entryColumns) + '</tr></thead><tbody>' +
+      tableRowsHtml(lines.map(line => entryColumns.map(col => tableCell(col, line, col.value(line), 1,
+        col.kind === 'mono' ? line.source : '')))) + '</tbody></table></div></div>';
+  }).join('') + '</section>';
+}
+
 function renderDetail(row) {
   const item = checkDisplay(row);
   const details = [
@@ -878,7 +899,7 @@ function renderDetail(row) {
   ];
   const amounts = {
     gl131: 'Có 131', gl801: 'Có 338801 khi thu', debit801: 'Nợ 338801 điều chỉnh', invoiceDebit: 'Nợ 131 hóa đơn',
-    gl338: 'Có 338702 hóa đơn', gl701: 'Có 338701 hóa đơn', vat: 'VAT Có 333101', deltaInvoice: 'Chênh hóa đơn sau VAT',
+    gl338: 'Có 338702 hóa đơn', invoice801: 'Có 338801 hóa đơn', vat: 'VAT Có 333101', deltaInvoice: 'Chênh hóa đơn sau VAT',
     delta131: '131 còn lại (Nợ − Có)', hubInvoiceGross: 'Tổng tiền hóa đơn CR01',
     ctb131: 'Nợ 131 cùng BR', ctb338: 'Có 338702 cùng BR'
   };
@@ -906,6 +927,7 @@ function renderDetail(row) {
     '<section class="detail-card"><h3>Đối chiếu số tiền (₫)</h3>' + list([
       [item.type.hub[1], money(item.hub)], [item.type.gl[1], money(item.gl)], ['Chênh GL − Hub', money(item.delta)]
     ], ' detail-comparison') + '</section>' +
+    renderCheckEntries(row.entries) +
     (row.notes ? '<section class="detail-card"><h3>Ghi chú đối soát</h3><p>' + esc(row.notes) + '</p></section>' : '') +
     disclosure('Tham chiếu chứng từ', details.some(([, value]) => value) ? list(details) : '') +
     disclosure('Tài khoản và bút toán', (accounts.some(([, value]) => value) ? list(accounts) : '') + postingDetails) +
@@ -930,11 +952,11 @@ function downloadWorkbook(name, blob) {
   announce('Đã xuất Excel');
 }
 
-function exportWorkbook(label, sheets) {
+function exportWorkbook(label, sheets, checkRowIds) {
   if (state.activity) return;
   const {settings, mode} = state.data;
   const name = 'ZHN_' + label + '_' + settings.period + (mode === 'demo' ? '_mau' : '') + '.xlsx';
-  request('export-xlsx', {name, sheets}, 'Đang tạo tệp Excel…');
+  request('export-xlsx', {name, sheets, checkRowIds}, 'Đang tạo tệp Excel…');
 }
 
 function postingSheet(name, records, columns) {
@@ -947,7 +969,7 @@ function exportCheck() {
   exportWorkbook('CHECK', [
     postingSheet('CHECK', rows.map(checkDisplay), checkColumns),
     postingSheet('Chi tiết CHECK', rows, checkDetailColumns)
-  ]);
+  ], rows.map(row => row.id));
 }
 
 function exportFinal() {

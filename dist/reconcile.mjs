@@ -6,6 +6,7 @@ const invoicePosting = row => ['CR01', 'CR01-TAX', 'ZIF'].includes(row.crm) ||
   (!row.crm && ['CR01', 'CR01-TAX', 'ZIF'].includes(row.journal));
 const invoiceTax = row => row.crm === 'CR01-TAX' || row.journal === 'CR01-TAX';
 const account = (row, prefix) => row.account.startsWith(prefix);
+const crTax = row => account(row, '333101') || invoiceTax(row) || ['05', '5'].includes(row.l06);
 const debit = (row, prefix) => row.side === 'D' && account(row, prefix);
 const credit = (row, prefix) => row.side === 'C' && account(row, prefix);
 const tuition = (row, matched = '') => (row.category || matched) === 'TUIT01';
@@ -14,6 +15,8 @@ const sum = (rows, pick = row => row.value) => rows.reduce((total, row) => total
 const selectSum = (rows, filter, pick) => sum(rows.filter(filter), pick);
 const diff = (a, b) => a === null || b === null ? null : a - b;
 const groupKey = (center, ref) => center + '|' + ref;
+const journalKey = row => groupKey(row.center, row.jn);
+const bankKey = row => groupKey(journalKey(row), row.ref);
 const unresolved = 'L07 chưa xác định';
 
 export const statuses = {
@@ -25,7 +28,8 @@ export const statuses = {
   'gl-only': {text: 'Chỉ có trên GL', tone: 'amber'},
   transfer: {text: 'Tiền đang chuyển', tone: 'blue'},
   'prior-cash': {text: 'Thu kỳ trước · HĐ kỳ này', tone: 'blue'},
-  'prior-cash-review': {text: 'Kiểm Nợ 338801 / Có 131', tone: 'amber'},
+  'prior-cash-review': {text: 'Kiểm thu kỳ trước', tone: 'amber'},
+  'prior-cash-missing': {text: 'Cần lập điều chỉnh tay', tone: 'amber'},
   'cash-on-hold': {text: 'Đã treo Có 338801', tone: 'blue'},
   'invoice-only': {text: 'HĐ chưa ghép BR', tone: 'blue'},
   pending: {text: 'Chờ đối chiếu', tone: 'neutral'},
@@ -116,10 +120,15 @@ function transitGlPostings(rows, ctbLines) {
 
 function receiptGroups(pml, gl) {
   const groups = new Map();
+  const adjustmentJournals = new Set(gl.filter(row => row.jn && debit(row, '338801')).map(journalKey));
+  const bankReferences = new Set(gl.filter(row => debit(row, '112')).map(bankKey));
   for (const [source, rows] of [['pml', pml], ['gl', gl]]) {
     for (const row of rows) {
-      if (!paid(row)) continue;
-      if (source === 'gl' && !['112', '131', '338801', '338702'].some(prefix => account(row, prefix))) continue;
+      if (!paid(row) || invoicePosting(row)) continue;
+      if (source === 'gl') {
+        if (!['112', '131', '338801', '338702'].some(prefix => account(row, prefix)) || debit(row, '338801')) continue;
+        if (row.jn && adjustmentJournals.has(journalKey(row)) && !bankReferences.has(bankKey(row))) continue;
+      }
       const key = groupKey(row.center, row.ref || '#' + source + row.row);
       if (!groups.has(key)) groups.set(key, {key, center: row.center, ref: row.ref, pml: [], gl: []});
       groups.get(key)[source].push(row);
@@ -135,6 +144,13 @@ function receiptGroups(pml, gl) {
     group.pmlCtbAmount = receiptAmount(group.pml.filter(ctb));
     group.glBank = group.gl.filter(row => debit(row, '112'));
     group.glCtb = group.glBank.filter(ctb);
+    const journals = new Map();
+    for (const row of group.gl) add(journals, groupKey(row.jn, row.date), row);
+    group.cashBalances = [...journals.values()].map(lines => ({
+      bank: selectSum(lines, row => debit(row, '112') && tuition(row, group.category)),
+      credit131: selectSum(lines, row => credit(row, '131'), creditValue),
+      credit801: selectSum(lines, row => credit(row, '338801'), creditValue)
+    }));
   }
   return [...groups.values()];
 }
@@ -170,19 +186,26 @@ function invoicesFrom(rows, source) {
         ? rows.filter(row => (row.jn + '|' + row.date) === postingKeys[0]) : rows;
       group.gross = main.length ? sum(main) : null;
       group.credit338 = selectSum(postingRows, row => credit(row, '338702'), creditValue);
+      group.credit801 = selectSum(postingRows, row => credit(row, '338801'), creditValue);
       group.credit701 = selectSum(postingRows, row => credit(row, '338701'), creditValue);
       group.vat = selectSum(postingRows, row => credit(row, '333101'), creditValue);
       group.tk131 = single(main.map(row => row.account));
-      group.delta = group.gross === null ? null : group.gross - group.credit338 - group.credit701 - group.vat;
+      group.delta = group.gross === null ? null : group.gross - group.credit338 - group.credit801 - group.credit701 - group.vat;
     } else {
       const main = rows.filter(row => row.side === 'D' || !row.side);
       group.gross = main.length ? sum(main) : selectSum(rows, row => row.side === 'C', creditValue);
+      group.tk131 = single(main.map(row => row.mappedAccount || (account(row, '131') ? row.account : '')));
+      group.credit801 = selectSum(rows, row => credit(row, '338801'), creditValue);
+      group.vat = selectSum(rows, row => row.side === 'C' && crTax(row), creditValue);
     }
   }
   return [...groups.values()];
 }
 
-function cr01CreditByCenter(rows, priorCashLines) {
+const invoiceHasPriorCashCredit = invoice => invoice?.gross > 0 && invoice.credit801 > 0 &&
+  invoice.credit801 + invoice.vat === invoice.gross && !invoice.credit338 && !invoice.credit701 && !invoice.ambiguous;
+
+function cr01CreditByCenter(rows, routes) {
   const invoices = new Map();
   for (const row of rows) {
     if ((row.journal || row.crm) && !invoicePosting(row)) continue;
@@ -193,20 +216,24 @@ function cr01CreditByCenter(rows, priorCashLines) {
   for (const lines of invoices.values()) {
     const {center} = lines[0];
     const total = totals.get(center) ?? {value: 0, incomplete: false};
+    totals.set(center, total);
+    if (lines.every(row => routes.get(row) === 'prior')) continue;
+    if (lines.some(row => routes.has(row))) {
+      total.incomplete = true;
+      continue;
+    }
     const credits = lines.filter(row => row.side === 'C');
-    const implicit = credits.filter(row => !row.account && row.value !== 0 && !['05', '5'].includes(row.l06) && !invoiceTax(row));
+    const implicit = credits.filter(row => !row.account && row.value !== 0 && !crTax(row));
     const explicit = credits.filter(row => credit(row, '338702'));
     const debitAmount = selectSum(lines, row => row.side === 'D', creditValue);
     // InvoiceDetail can omit account codes. Only map a single remaining credit on a balanced invoice.
     const hasUnclassified = lines.some(row => !row.side && row.value !== 0 && !invoiceTax(row));
-    const isPriorCash = lines.every(row => priorCashLines.has(row));
-    if (!credits.length || hasUnclassified || (!isPriorCash && implicit.length && (implicit.length !== 1 || explicit.length ||
-        credits.some(row => credit(row, '338701')) || sum(credits, creditValue) !== debitAmount))) {
+    if (!credits.length || hasUnclassified || credits.some(row => credit(row, '338701') || credit(row, '338801')) ||
+        (implicit.length && (implicit.length !== 1 || explicit.length || sum(credits, creditValue) !== debitAmount))) {
       total.incomplete = true;
     } else {
-      total.value += sum(explicit, creditValue) + (isPriorCash ? 0 : sum(implicit, creditValue));
+      total.value += sum(explicit, creditValue) + sum(implicit, creditValue);
     }
-    totals.set(center, total);
   }
   return totals;
 }
@@ -276,7 +303,7 @@ function analyzeReceipts(groups, crIndex, glIndex) {
   return groups;
 }
 
-function makeReceiptRow(group, coverage, period) {
+function makeReceiptRow(group, coverage, period, route) {
   const {pml, gl, center, pmlAmount, gl112, gl131, gl801, event, invoiceConflict} = group;
   const glInvoice = invoiceConflict ? null : group.glInvoice;
   const pmlRef = pml.find(row => row.ref)?.ref ?? '';
@@ -284,6 +311,8 @@ function makeReceiptRow(group, coverage, period) {
   const invoiceDate = group.invoice?.date || glInvoice?.spec.date || '';
   const transfer = Boolean(invoiceDate && invoiceDate.slice(0, 7) < period);
   const futureInvoice = Boolean(invoiceDate && invoiceDate.slice(0, 7) > period);
+  const wrongInvoiceAccount = Boolean(glInvoice?.credit701 || (route === 'prior'
+    ? glInvoice?.credit338 : !route && glInvoice?.credit801));
   const delta112 = diff(gl112, pmlAmount);
   const delta131 = glInvoice?.gross == null || !gl.length ? null : glInvoice.gross - gl131;
   const deltaInvoice = glInvoice?.delta ?? null;
@@ -292,13 +321,16 @@ function makeReceiptRow(group, coverage, period) {
   const mapping = center === unresolved || !group.ref || invoiceConflict || hasAccountMismatch ||
     (group.pmlCategory && group.glCategory && group.pmlCategory !== group.glCategory) ||
     (group.category === 'OTHE01' && !event);
-  const bankUnbalanced = group.category === 'TUIT01' && gl112 !== null && gl112 !== gl131 + gl801;
+  const bankUnbalanced = group.category === 'TUIT01' && gl112 !== null &&
+    (gl112 !== gl131 + gl801 || group.cashBalances.some(({bank, credit131, credit801}) => bank !== credit131 + credit801));
   const hubInvoiceDelta = diff(glInvoice?.gross ?? null, group.crInvoice?.gross ?? null);
   const notes = [];
   const noCurrentInvoice = !group.invoice || futureInvoice;
-  const onHold = !mapping && !event && noCurrentInvoice && group.category === 'TUIT01' && gl112 > 0 && gl112 === gl801 && !gl131;
+  const noInvoiceReceipt = !mapping && !event && !bankUnbalanced && noCurrentInvoice && group.category === 'TUIT01' && gl112 > 0;
+  const onHold = noInvoiceReceipt && gl112 === gl801 && !gl131;
+  const holdDraft = noInvoiceReceipt && gl112 === gl131 && !gl801;
   if (onHold) notes.push('Đã ghi Nợ 112 / Có 338801. Theo dõi hóa đơn khi phát hành.');
-  else if (!mapping && !event && noCurrentInvoice && group.category === 'TUIT01' && gl112 > 0 && gl112 === gl131 && !gl801) {
+  if (holdDraft) {
     notes.push('Nếu xác minh chưa xuất hóa đơn trong kỳ, sửa tay bút toán thu sang Nợ 112 / Có 338801.');
   }
   let status;
@@ -308,8 +340,9 @@ function makeReceiptRow(group, coverage, period) {
     if (gl112 !== gl801 || gl131) notes.push('Kiểm tra vế Có 338801 trên RUN112.');
   } else {
     if (delta112) notes.push('BASE_AMOUNT của PML khác Nợ 112 trên RUN112.');
-    if (bankUnbalanced) notes.push('Nợ 112 khác tổng Có 131 và Có 338801 của cùng BR.');
-    if (deltaInvoice) notes.push('Nợ 131 hóa đơn khác tổng các vế Có 338702, 338701 và 333101.');
+    if (bankUnbalanced) notes.push('Kiểm Nợ 112 và các vế Có 131 / 338801 theo từng JN của BR.');
+    if (deltaInvoice) notes.push('Số tiền Nợ và Có của hóa đơn trên RUN112 đang chênh.');
+    if (wrongInvoiceAccount) notes.push('Kiểm tài khoản Có của hóa đơn trên RUN112 theo kỳ thu tiền.');
     if (hubInvoiceDelta) notes.push('Tổng tiền hóa đơn CR01 khác Nợ 131 hóa đơn trên RUN112.');
     if (mapping) {
       if (invoiceConflict) notes.push('BR có nhiều mã hóa đơn hoặc mã hóa đơn liên kết với nhiều BR. Kiểm tra liên kết nguồn.');
@@ -324,7 +357,7 @@ function makeReceiptRow(group, coverage, period) {
     if (group.crInvoice && !group.pmlCodes.length) notes.push('VN_DESC2 trống. Mã hóa đơn lấy từ CR01 liên kết đúng BR.');
     if (group.pmlCodes.length && !group.invoice) notes.push('VN_DESC2 chưa có mã hóa đơn đầy đủ ở cuối nội dung.');
     if (mapping) status = 'mapping';
-    else if (delta112 || bankUnbalanced || deltaInvoice || hubInvoiceDelta) status = 'mismatch';
+    else if (delta112 || bankUnbalanced || deltaInvoice || hubInvoiceDelta || wrongInvoiceAccount) status = 'mismatch';
     else if (transfer) status = 'transfer';
     else if (onHold) status = 'cash-on-hold';
     else if (futureInvoice) status = 'mapping';
@@ -354,7 +387,8 @@ function makeReceiptRow(group, coverage, period) {
     invoiceNo: group.invoice?.number || '', crInvoice: group.crInvoice?.spec.key || '',
     pmlAmount, gl112, delta112, delta131, gl801: gl.length ? gl801 : null,
     gl131: gl.length ? gl131 : null, ctb338: gl.length ? group.ctb338 : null, ctb131: gl.length ? group.ctb131 : null, invoiceDebit: glInvoice?.gross ?? null,
-    gl338: glInvoice?.credit338 ?? null, gl701: glInvoice?.credit701 ?? null, vat: glInvoice?.vat ?? null, deltaInvoice,
+    gl338: glInvoice?.credit338 ?? null, invoice801: glInvoice?.credit801 ?? null, vat: glInvoice?.vat ?? null,
+    deltaInvoice, invoiceAccountIssue: wrongInvoiceAccount,
     hubInvoiceGross: group.crInvoice?.gross ?? null,
     debitAccount: glInvoice?.tk131 || '', creditAccount: group.creditAccounts.join(', '),
     date: group.date, invoiceDate, notes: notes.join(' '),
@@ -363,91 +397,152 @@ function makeReceiptRow(group, coverage, period) {
       glPostings: transitGlPostings(gl, pml.filter(ctb))
     } : {}),
     evidence: [...pml, ...gl, ...(group.crInvoice?.rows ?? []), ...(group.glInvoice?.rows ?? [])],
+    accounting: {pml, receipt: gl, hub: group.crInvoice, invoice: glInvoice, route, holdDraft, event},
     tuition: group.category === 'TUIT01'
   };
 }
 
 function makeInvoiceRow(hub, gl, hasGl) {
   const source = gl || hub;
-  const mismatch = gl?.delta || diff(gl?.gross ?? null, hub?.gross ?? null);
+  const mismatch = gl?.delta || gl?.credit701 || diff(gl?.gross ?? null, hub?.gross ?? null);
   const status = gl?.ambiguous ? 'mapping' : mismatch ? 'mismatch' :
-    gl ? 'invoice-only' : hasGl ? 'gl-invoice-missing' : 'pending';
+    gl?.credit801 || hub?.credit801 ? 'prior-cash-review' :
+      gl ? 'invoice-only' : hasGl ? 'gl-invoice-missing' : 'pending';
   let notes = 'Hóa đơn chưa ghép BR theo mã hóa đơn và L07. Tra phương thức thu, kỳ thu và JV.';
-  if (gl?.credit701) notes = 'GL có Có 338701. Tra chứng từ thu kỳ trước và bút toán tay Nợ 338801 / Có 131.';
+  if (gl?.credit801 || hub?.credit801) notes = 'Tra chứng từ thu kỳ trước và bút toán tay Nợ 338801 / Có 131 cùng L07.';
   if (status === 'mapping') notes = 'Hóa đơn xuất hiện ở nhiều JN. Kiểm tra các dòng RUN112.';
-  if (status === 'mismatch') notes = 'Kiểm tra số hóa đơn, vế Nợ 131, Có 338702 hoặc 338701 và VAT.';
-  if (!gl) notes = 'CR01 có hóa đơn. Tra bút toán hóa đơn theo mã trên RUN112.';
+  if (status === 'mismatch') notes = 'Kiểm tra số hóa đơn, vế Nợ 131, Có 338702 hoặc 338801 và VAT.';
+  if (!gl && !hub?.credit801) notes = 'CR01 có hóa đơn. Tra bút toán hóa đơn theo mã trên RUN112.';
   return {
     id: 'invoice|' + source.id, center: source.center, status, pmlRef: '', glRef: '', pmlInvoice: '',
     glInvoice: gl?.spec.key || '', crInvoice: hub?.spec.key || '', invoiceNo: source.spec.number || '',
     pmlAmount: null, gl112: null, delta112: null, delta131: gl?.gross ?? null, gl801: null,
-    gl131: null, invoiceDebit: gl?.gross ?? null, gl338: gl?.credit338 ?? null, gl701: gl?.credit701 ?? null, vat: gl?.vat ?? null,
+    gl131: null, invoiceDebit: gl?.gross ?? null, gl338: gl?.credit338 ?? null, invoice801: gl?.credit801 ?? null, vat: gl?.vat ?? null,
     deltaInvoice: gl?.delta ?? null, hubInvoiceGross: hub?.gross ?? null, debitAccount: gl?.tk131 || '',
-    creditAccount: '', date: '', invoiceDate: source.spec.date || '', notes, evidence: [...(hub?.rows ?? []), ...(gl?.rows ?? [])]
+    invoiceAccountIssue: Boolean(gl?.credit701),
+    creditAccount: '', date: '', invoiceDate: source.spec.date || '', notes, evidence: [...(hub?.rows ?? []), ...(gl?.rows ?? [])],
+    accounting: {hub, invoice: gl, route: hub?.credit801 || gl?.credit801 ? 'review' : undefined}
   };
 }
 
-function priorCashAdjustments(rows, hubIndex, glIndex, period) {
+function priorCashRow(key, center, hub, invoice, lines, route, status, notes, manualDraft = '') {
+  const debits = lines.filter(row => debit(row, '338801'));
+  const credits = lines.filter(row => credit(row, '131'));
+  const spec = hub?.spec || invoice?.spec;
+  return {
+    id: 'prior-cash|' + key, center, status, date: debits[0]?.date || spec?.date,
+    glRef: unique(lines.map(row => row.ref)).join(' / '),
+    debit801: debits.length ? sum(debits) : null, gl131: lines.length ? sum(credits, creditValue) : null,
+    creditAccount: single(credits.map(row => row.account)),
+    crInvoice: hub?.spec.key, invoiceNo: spec?.number, invoiceDate: spec?.date,
+    glInvoice: invoice?.spec.key, invoiceDebit: invoice?.gross, debitAccount: invoice?.tk131,
+    gl338: invoice?.credit338, invoice801: invoice?.credit801, vat: invoice?.vat, deltaInvoice: invoice?.delta,
+    hubInvoiceGross: hub?.gross, notes,
+    evidence: [...lines, ...(hub?.rows ?? []), ...(invoice?.rows ?? [])],
+    accounting: {hub, invoice, route, manual: lines, manualDraft}
+  };
+}
+
+function adjustmentBatches(journals) {
+  const batches = [];
+  for (const [key, lines] of journals) {
+    const byRef = new Map();
+    for (const row of lines) add(byRef, row.ref, row);
+    const pairedRefs = byRef.size > 1 && !byRef.has('') && [...byRef.values()].every(rows =>
+      rows.some(row => debit(row, '338801')) && rows.some(row => credit(row, '131')));
+    if (pairedRefs) {
+      for (const [ref, rows] of byRef) batches.push([groupKey(key, ref), rows]);
+    } else batches.push([key, lines]);
+  }
+  return batches;
+}
+
+function priorCashAdjustments(rows, hubInvoices, hubIndex, glIndex, period) {
   const journals = new Map();
+  const bankReferences = new Set(rows.filter(row => debit(row, '112')).map(bankKey));
   for (const row of rows) {
-    if (row.jn && (debit(row, '338801') || credit(row, '131'))) {
-      add(journals, groupKey(row.center, row.jn), row);
+    if (row.jn && !invoicePosting(row) && (debit(row, '338801') ||
+        (credit(row, '131') && !bankReferences.has(bankKey(row))))) {
+      add(journals, journalKey(row), row);
     }
   }
   const checks = [];
   const byInvoice = new Map();
-  for (const [key, lines] of journals) {
+  const ambiguousHub = new Set();
+  for (const [key, lines] of adjustmentBatches(journals)) {
     const debitLines = lines.filter(row => debit(row, '338801'));
     const creditLines = lines.filter(row => credit(row, '131'));
     const debit801 = sum(debitLines);
     const credit131 = sum(creditLines, creditValue);
     if (debit801 <= 0) continue;
-    const {center, date} = debitLines[0];
-    const refs = unique(lines.map(row => row.ref));
+    const {center} = debitLines[0];
+    const refs = unique(lines.flatMap(row => [row.ref, row.link, row.rawInvoice]).map(code));
     const matches = new Set(refs.flatMap(ref => [
       ...findInvoice(hubIndex, center, invoiceOf(ref) ?? {key: ref}), ...(hubIndex.links.get(groupKey(center, ref)) ?? [])
     ]).filter(invoice => invoice.periods.includes(period) && invoice.center === center));
-    const invoice = matches.size === 1 ? [...matches][0] : null;
+    const hub = matches.size === 1 ? [...matches][0] : null;
     if (!creditLines.length && !matches.size) continue;
-    const glMatches = findInvoice(glIndex, center, invoice?.spec).filter(item => item.periods.includes(period));
-    const glInvoice = glMatches.length === 1 && !glMatches[0].ambiguous ? glMatches[0] : null;
-    const creditAccount = single(creditLines.map(row => row.account));
-    const balanced = debit801 === credit131 && center !== unresolved && creditAccount &&
-      (!glInvoice?.tk131 || glInvoice.tk131 === creditAccount) && unique(lines.map(row => row.date)).length <= 1;
-    const notes = [balanced ? 'Đã ghi Nợ 338801 / Có 131 cùng L07 và JN.' : 'Kiểm vế Có 131 và số tiền trước khi hoàn tất bút toán tay.'];
-    const matchesCash = balanced && invoice?.gross === debit801;
-    const invoicePosted = invoice && glInvoice?.gross === invoice.gross && glInvoice.credit701 > 0 && !glInvoice.credit338 && !glInvoice.delta;
-    if (!invoice) notes.push('Tra hóa đơn CR01 kỳ này và chứng từ thu kỳ trước trước khi xác nhận.');
-    else if (invoice.gross !== debit801) notes.push('Tiền điều chỉnh khác tổng hóa đơn CR01. Kiểm phần tiền đã thu kỳ trước.');
-    else if (!invoicePosted) {
-      notes.push('Kiểm bút toán hóa đơn Nợ 131 / Có 338701 trên RUN112.');
+    if (!hub) {
+      for (const item of matches) ambiguousHub.add(item);
+      checks.push(priorCashRow(key, center, null, null, lines, 'review', 'prior-cash-review',
+        'Tra chứng từ thu kỳ trước và hóa đơn CR01 theo cùng L07 và mã tham chiếu.'));
+      continue;
     }
-    const check = {
-      id: 'prior-cash|' + key, center, status: matchesCash && invoicePosted ? 'prior-cash' : 'prior-cash-review',
-      date, glRef: refs.join(' / '), debit801, gl131: credit131, creditAccount,
-      crInvoice: invoice?.spec.key, invoiceNo: invoice?.spec.number, invoiceDate: invoice?.spec.date,
-      glInvoice: glInvoice?.spec.key, invoiceDebit: glInvoice?.gross, debitAccount: glInvoice?.tk131,
-      gl338: glInvoice?.credit338, gl701: glInvoice?.credit701, vat: glInvoice?.vat, deltaInvoice: glInvoice?.delta,
-      hubInvoiceGross: invoice?.gross, notes: notes.join(' '),
-      glPostings: lines.map(({account, side, date, value, jn, line}) => ({account, side, date, value, jn, line})),
-      evidence: [...lines, ...(invoice?.rows ?? []), ...(glInvoice?.rows ?? [])]
-    };
-    if (invoice) add(byInvoice, invoice, {check, verified: check.status === 'prior-cash'});
-    checks.push(check);
+    add(byInvoice, hub, {key, lines, debit801, credit131});
   }
-  const priorCashLines = new Set();
-  for (const [invoice, matches] of byInvoice) {
-    if (matches.length === 1 && matches[0].verified) {
-      for (const line of invoice.rows) priorCashLines.add(line);
-    }
-    if (matches.length > 1) {
-      for (const {check} of matches) {
-        check.status = 'prior-cash-review';
-        check.notes += ' Nhiều JN liên kết cùng hóa đơn. Kiểm tra trước khi xác nhận.';
+
+  const routes = new Map();
+  const lineRoutes = new Map();
+  const handledGl = new Set();
+  const handledCr = new Set();
+  for (const hub of hubInvoices) {
+    const {center} = hub;
+    const glMatches = findInvoice(glIndex, center, hub.spec).filter(item => item.periods.includes(period) && item.center === center);
+    const invoice = glMatches.length === 1 ? glMatches[0] : null;
+    const matches = byInvoice.get(hub) ?? [];
+    if (!matches.length && !hub.credit801 && !glMatches.some(item => item.credit801) && !ambiguousHub.has(hub)) continue;
+    const uniqueLink = center !== unresolved && matches.length <= 1 && !ambiguousHub.has(hub);
+    const journal = matches[0];
+    const invoiceCorrect = invoiceHasPriorCashCredit(invoice) && invoice.gross === hub.gross &&
+      Boolean(invoice.tk131) && (!hub.tk131 || invoice.tk131 === hub.tk131);
+    const hubExplicit = invoiceHasPriorCashCredit(hub) && hub.rows.some(row => row.side === 'D') &&
+      hub.rows.every(row => row.side === 'D' || (row.side === 'C' && (credit(row, '338801') || crTax(row))));
+    const prior = uniqueLink && hub.gross > 0 && (journal ? journal.debit801 === hub.gross : hubExplicit);
+    const route = prior ? 'prior' : 'review';
+    routes.set(hub, route);
+    for (const row of hub.rows) lineRoutes.set(row, route);
+
+    if (!uniqueLink) {
+      for (const {key, lines} of matches) {
+        checks.push(priorCashRow(key, center, hub, null, lines, route, 'prior-cash-review',
+          'L07 hoặc mã tham chiếu chưa xác định duy nhất. Kiểm tra liên kết giữa hóa đơn và từng JN.'));
       }
+      continue;
     }
+    handledCr.add(hub.id);
+    if (invoice) handledGl.add(invoice.id);
+    if (!journal) {
+      const draft = prior || invoiceCorrect;
+      const notes = draft
+        ? 'Xác minh chứng từ thu kỳ trước rồi lập tay Nợ 338801 / Có 131 theo L07.'
+        : 'Kiểm số tiền đã thu kỳ trước và bút toán Nợ 338801 / Có 131 theo L07.';
+      checks.push(priorCashRow('invoice|' + hub.id, center, hub, invoice, [], route,
+        draft ? 'prior-cash-missing' : 'prior-cash-review', notes, draft ? 'create' : ''));
+      continue;
+    }
+    const {key, lines, debit801, credit131} = journal;
+    const target131 = hub.tk131 || invoice?.tk131 || expected131(center);
+    const creditAccount = single(lines.filter(row => credit(row, '131')).map(row => row.account));
+    const balanced = debit801 === credit131 && creditAccount && creditAccount === target131 &&
+      (!invoice?.tk131 || invoice.tk131 === target131) && unique(lines.map(row => row.date)).length <= 1;
+    const notes = [balanced ? 'Đã ghi Nợ 338801 / Có 131 cùng L07 và JN.'
+      : 'Kiểm vế Có 131 của trung tâm và số tiền trong JN điều chỉnh.'];
+    if (!prior) notes.push('Tiền điều chỉnh khác tổng hóa đơn CR01. Kiểm phần tiền đã thu kỳ trước.');
+    if (!invoiceCorrect) notes.push('Kiểm bút toán hóa đơn Nợ 131 / Có 338801 trên RUN112.');
+    checks.push(priorCashRow(key, center, hub, invoice, lines, route, prior && balanced && invoiceCorrect
+      ? 'prior-cash' : 'prior-cash-review', notes.join(' '), prior && !balanced ? 'repair' : ''));
   }
-  return {checks, priorCashLines};
+  return {checks, routes, lineRoutes, handledGl, handledCr};
 }
 
 export const finalGroups = [
@@ -469,7 +564,10 @@ export const finalGroups = [
     ['transitUnrecorded', 'GL tại L07 thiếu hồ sơ', 'Nợ 112 đã ghép BR']
   ]},
   {label: 'TIỀN THỰC TẾ TRONG KỲ', shade: 'teal', columns: [
-    ['actualCash', 'Tiền thực tế của kỳ', 'Nợ 112 − tiền chuyển kỳ trước − thu treo 338801'],
+    ['cashBank', 'Nợ 112 học phí', 'RUN112 · tiền về trong kỳ'],
+    ['cashTransitIn', 'Trừ tiền chuyển kỳ trước', 'HĐ kỳ trước · tiền về kỳ này'],
+    ['cashOnHold', 'Trừ thu chờ hóa đơn', 'Nợ 112 / Có 338801 đã ghi'],
+    ['actualCash', 'Tiền thực tế của kỳ', 'Nợ 112 − tiền chuyển kỳ trước − thu chờ hóa đơn'],
     ['period113', '113 kỳ này', 'Nợ 113 cuối kỳ'],
     ['hubCash', 'CRM + RETAIL − 113', 'Có 338702 CR01 − 113 kỳ này'],
     ['cashDelta', 'Chênh tiền thực tế − Hub', 'Tiền thực tế − (CRM + RETAIL − 113)']
@@ -512,49 +610,53 @@ function monthlyCash(gl, groups, receipts, hubRecords, hub338, period113, covera
   const tuitionReceipts = new Set(groups.filter(group => !group.event && (group.glCategory || group.pmlCategory) === 'TUIT01'));
   const missingReceiptData = groups.some(group => tuitionReceipts.has(group) && group.pmlCtbAmount !== null) &&
     !groups.some(group => tuitionReceipts.has(group) && group.glBank.length);
-  let complete = coverage.gl && (coverage.pml || Boolean(hubRecords)) && !missingReceiptData;
+  const hasCashData = coverage.gl && !missingReceiptData;
+  let transitKnown = coverage.pml || Boolean(hubRecords);
   for (const row of receipts) {
     const group = groupsByRef.get(row.pmlRef);
     if (row.gl112 === null || !tuitionReceipts.has(group)) {
-      if (row.status === 'mapping') complete = false;
+      if (row.status === 'mapping') transitKnown = false;
       continue;
     }
     priorByRef.set(row.pmlRef, selectSum(group.glBank, line => tuition(line, group.category)));
   }
   for (const record of hubRecords ?? []) {
-    if (record.status === 'date-issue') complete = false;
+    if (record.status === 'date-issue') transitKnown = false;
     if (record.status !== 'received') continue;
     const group = groupsByRef.get(record.ctbRef);
     if (group?.event || (group?.category && group.category !== 'TUIT01')) continue;
     if (record.ctbStatus !== 'matched' || !group?.glBank.length || !record.glPostings.some(line => line.side === 'D')) {
-      complete = false;
+      transitKnown = false;
       continue;
     }
     const bank = group.glBank.filter(row => row.date.slice(0, 7) === record.transactionDate.slice(0, 7) && tuition(row, group.category));
     if (!bank.length) {
-      complete = false;
+      transitKnown = false;
       continue;
     }
     priorByRef.set(record.ctbRef, sum(bank));
   }
   const bank = selectSum(gl, row => {
-    const group = groupsByRef.get(row.ref);
+    const group = row.ref && groupsByRef.get(row.ref);
     return debit(row, '112') && !group?.event && tuition(row, group?.category);
   });
   let held = 0;
+  let holdKnown = true;
   for (const group of tuitionReceipts) {
-    const bankLines = group.glBank.filter(row => tuition(row, group.category));
-    if (!bankLines.length || priorByRef.has(group.ref)) continue;
-    const credit801 = selectSum(group.gl, row => credit(row, '338801'), creditValue);
-    if (!credit801) continue;
-    const credit131 = selectSum(group.gl, row => credit(row, '131'), creditValue);
-    if (sum(bankLines) === credit801 + credit131) held += credit801;
-    else complete = false;
+    if (!group.glBank.length || priorByRef.has(group.ref)) continue;
+    for (const {bank, credit131, credit801} of group.cashBalances) {
+      if (!credit801) continue;
+      if (bank === credit801 + credit131) held += credit801;
+      else holdKnown = false;
+    }
   }
   const priorCash = sum([...priorByRef.values()], value => value);
-  const actualCash = complete ? bank - priorCash - held : null;
+  const cashBank = hasCashData ? bank : null;
+  const cashTransitIn = hasCashData && transitKnown ? priorCash : null;
+  const cashOnHold = hasCashData && transitKnown && holdKnown ? held : null;
+  const actualCash = diff(diff(cashBank, cashTransitIn), cashOnHold);
   const hubCash = diff(hub338, period113);
-  return {actualCash, period113, hubCash, cashDelta: diff(actualCash, hubCash)};
+  return {cashBank, cashTransitIn, cashOnHold, actualCash, period113, hubCash, cashDelta: diff(actualCash, hubCash)};
 }
 
 function byCenter(rows) {
@@ -840,7 +942,8 @@ export function totalRows(rows) {
     return result;
   }
   const requireAll = new Set(['opening', 'closing', 'bankLessOpening', 'openingDocumentDelta', 'closingDocumentDelta',
-    'expected112', 'net112Delta', 'hub338', 'hubGl338', 'actualCash', 'period113', 'hubCash', 'cashDelta']);
+    'expected112', 'net112Delta', 'hub338', 'hubGl338', 'cashBank', 'cashTransitIn', 'cashOnHold',
+    'actualCash', 'period113', 'hubCash', 'cashDelta']);
   for (const key of Object.keys(rows[0])) {
     if (key === 'center') continue;
     const values = rows.map(row => row[key]).filter(value => value !== null);
@@ -872,8 +975,9 @@ export function reconcile(sources, settings) {
   const inInvoicePeriod = group => group.periods.includes(period);
   const allCrIndex = invoiceIndex(crAll);
   const allGlIndex = invoiceIndex(glAll);
-  const adjustments = priorCashAdjustments(gl.filter(row => inPeriod(row) && inBu(row)), allCrIndex, allGlIndex, period);
-  const crTotals = cr01CreditByCenter(crPeriod, adjustments.priorCashLines);
+  const adjustments = priorCashAdjustments(gl.filter(row => inPeriod(row) && inBu(row)), crAll.filter(inInvoicePeriod),
+    allCrIndex, allGlIndex, period);
+  const crTotals = cr01CreditByCenter(crPeriod, adjustments.lineRoutes);
   const scopedCr = crAll.filter(inScope);
   const scopedGl = glAll.filter(inScope);
   const hubInvoices = scopedCr.filter(inInvoicePeriod);
@@ -889,9 +993,11 @@ export function reconcile(sources, settings) {
     const ctbLines = [...group.pml, ...group.gl].filter(ctb);
     return !ctbLines.length || ctbLines.some(inCtbRange);
   }) : groups;
-  const rows = visibleGroups.map(group => makeReceiptRow(group, coverage, period));
-  const attachedGl = new Set(groups.filter(group => group.glInvoice && !group.invoiceConflict).map(group => group.glInvoice.id));
-  const attachedCr = new Set(groups.filter(group => group.crInvoice && !group.invoiceConflict).map(group => group.crInvoice.id));
+  const rows = visibleGroups.map(group => makeReceiptRow(group, coverage, period, adjustments.routes.get(group.crInvoice)));
+  const attachedGl = new Set([...adjustments.handledGl,
+    ...groups.filter(group => group.glInvoice && !group.invoiceConflict).map(group => group.glInvoice.id)]);
+  const attachedCr = new Set([...adjustments.handledCr,
+    ...groups.filter(group => group.crInvoice && !group.invoiceConflict).map(group => group.crInvoice.id)]);
   for (const item of glInvoices) {
     if (attachedGl.has(item.id)) continue;
     const hub = findInvoice(crIndex, item.center, item.spec);

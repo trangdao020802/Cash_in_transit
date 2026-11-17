@@ -4,6 +4,7 @@ import {demoPeriod, demoSources} from './demo.mjs';
 import {dateOf, invoiceLookupKey, invoiceOf, priorPeriod, regionOf} from './domain.mjs';
 import {hubReports, hubScope, reconciliationDetailVersion} from './hub-protocol.mjs';
 import {hubTables, hubTableRows} from './hub-tables.mjs';
+import {checkEntries, checkEntriesSheet} from './accounting.mjs';
 
 const original = {period: demoPeriod, bu: 'ALL', useRoster: false};
 let workspace = {mode: 'demo', sources: demoSources(), settings: {...original}};
@@ -79,7 +80,7 @@ function present(id, feedback) {
   self.postMessage({
     type: 'result', id, mode, settings, storageOkay, feedback, periods, sources: sourcesInfo(sources),
     hubTables: sourceTables.map(({key, name, columns, records}) => ({key, name, columns, count: records.length})),
-    result: {...rest, rows: rows.map(({evidence, ...row}) => ({
+    result: {...rest, rows: rows.map(({evidence, accounting, ...row}) => ({
       ...row, evidenceCount: evidence.length,
       sourceHint: evidence.map(line => (line.sourceFile ? line.sourceFile + ' · ' : '') + line.sheet + ' #' + line.row + (line.jn ? ' · JN ' + line.jn : '')).join(' / ')
     }))}
@@ -268,8 +269,11 @@ async function handle(message) {
     if (action === 'reset') await save();
     present(id, action === 'demo' ? 'Đã mở dữ liệu mẫu' : 'Đã xóa dữ liệu đã nạp');
   } else if (action === 'detail') {
-    const row = lastResult?.rows.find(item => item.id === message.rowId);
-    self.postMessage({type: 'detail', id, row});
+    const record = lastResult?.rows.find(item => item.id === message.rowId);
+    if (record) {
+      const {accounting, ...row} = record;
+      self.postMessage({type: 'detail', id, row: {...row, entries: checkEntries(record)}});
+    }
   } else if (action === 'source-page') {
     const table = sourceTables.find(item => item.key === message.key);
     if (!table) return;
@@ -280,6 +284,11 @@ async function handle(message) {
     const {createWorkbook} = await import('./xlsx-export.mjs');
     const sheets = message.sheets ?? sourceTables.map(table =>
       ({name: table.name, columns: table.columns, rows: hubTableRows(table), filter: true}));
+    if (message.checkRowIds) {
+      const records = new Map(lastResult.rows.map(row => [row.id, row]));
+      const rows = message.checkRowIds.map(id => records.get(id)).filter(Boolean);
+      sheets.push(checkEntriesSheet(rows));
+    }
     const blob = await createWorkbook(sheets);
     self.postMessage({type: 'export-xlsx', id, name: message.name, blob});
   }

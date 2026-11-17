@@ -368,6 +368,14 @@ dialog::backdrop { background: #34201cb0; }
 .detail-grid dd { margin: 0; font-size: 13px; font-weight: 700; }
 .detail-comparison { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .detail-comparison dd { font-size: 16px; font-variant-numeric: tabular-nums; }
+.detail-postings .entry + .entry { margin-top: 12px; }
+.entry { border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.entry header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px 10px; padding: 6px 8px; }
+.entry h4 { margin: 0; font-size: 14px; color: var(--wine-dark); }
+.entry-table { min-width: 300px; }
+.entry-table th, .entry-table td { padding: 5px 8px; }
+.entry-table th { background: #f5e9dd; }
+.entry-table td:first-child { font-weight: 700; text-align: center; }
 .detail-evidence { min-width: 490px; font-size: 12px; }
 .detail-evidence td, .detail-evidence th { padding: 7px 8px; }
 .detail-evidence td.text { min-width: 140px; white-space: pre-line; }
