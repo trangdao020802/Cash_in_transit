@@ -271,8 +271,8 @@ const scopedFinalRows = () => state.data.result.final.rows.filter(inCenterScope)
 const centerChoices = () => view() === 'final' ? state.data.result.final.rows : state.data.result.summaries;
 const openingSnapshot = () => state.data.sources.hubOpening?.find(item => item.meta.period === state.data.settings.period);
 
-function sectionTitle(title, sub, actions = '') {
-  return '<section class="page-heading"><div><h1>' + title + '</h1>' + (sub ? '<p>' + sub + '</p>' : '') +
+function sectionTitle(title, sub, actions = '', className = '') {
+  return '<section class="page-heading' + (className ? ' ' + className : '') + '"><div><h1>' + title + '</h1>' + (sub ? '<p>' + sub + '</p>' : '') +
     '</div>' + (actions ? '<div class="button-row">' + actions + '</div>' : '') + '</section>';
 }
 
@@ -354,9 +354,9 @@ function metric(label, value, note, iconName, tint, monetary = true) {
     (monetary && value != null ? '<small>₫</small>' : '') + '</div><p class="kpi-note">' + esc(note) + '</p></article>';
 }
 
-function badge(status) {
+function badge(status, label = '') {
   const item = statuses[status] || statuses.pending;
-  return '<span class="pill ' + item.tone + '">' + item.text + '</span>';
+  return '<span class="pill ' + item.tone + '">' + esc(label || item.text) + '</span>';
 }
 
 function currencyCell(value) {
@@ -485,19 +485,65 @@ const column = (label, key, kind, html) => ({label, value: row => row[key], kind
 const columnHeadings = columns => columns.map(({label}) => '<th scope="col">' + esc(label) + '</th>').join('');
 const tableRowsHtml = rows => rows.map(cells => '<tr>' + cells.join('') + '</tr>').join('');
 
-const checkColumns = [
-  column('L07', 'center', 'mono'), {label: 'Trạng thái', value: row => statuses[row.status].text, html: row => badge(row.status)},
-  column('BR PML', 'pmlRef', 'mono', (row, value) => value ? refButton(row, value) : '—'),
+const checkDetailColumns = [
+  column('L07', 'center', 'mono'), {label: 'Trạng thái', value: row => checkLabel(row.status)},
+  column('BR PML', 'pmlRef', 'mono'),
   column('VN_DESC2', 'pmlInvoice', 'mono'),
-  column('BR RUN112', 'glRef', 'mono', (row, value) => value ? refButton(row, value) : '—'),
-  column('Hóa đơn RUN112', 'glInvoice', 'mono', (row, value) => value ? refButton(row, value) : '—'),
+  column('BR RUN112', 'glRef', 'mono'),
+  column('Hóa đơn RUN112', 'glInvoice', 'mono'),
   column('Chênh 112 (₫)', 'delta112', 'money'), column('131 còn lại (₫)', 'delta131', 'money'),
   column('Có 338801 (₫)', 'gl801', 'money'), column('Nợ 338801 (₫)', 'debit801', 'money'),
   column('Có 338701 hóa đơn (₫)', 'gl701', 'money'), ...postingColumns,
-  column('Ghi chú', 'notes', 'note', (_, value) => '<p>' + esc(value || '—') + '</p>'),
-  {label: 'Dòng nguồn / JN', value: row => 'Xem ' + fmt(row.evidenceCount) + ' dòng',
-    html: (row, value) => '<button class="ref-button" type="button" title="' + esc(row.sourceHint) + '" data-row="' +
-      esc(row.id) + '">' + esc(value) + '</button>'}
+  {label: 'Ghi chú', width: 56, value: row => row.notes},
+  {label: 'Dòng nguồn / JN', width: 42, value: row => row.sourceHint}
+];
+
+const checkLabels = {
+  mismatch: 'Lệch số liệu', 'missing-invoice': 'Thiếu mã hóa đơn', 'gl-invoice-missing': 'Thiếu hóa đơn trên GL',
+  mapping: 'Cần kiểm liên kết', transfer: 'Hóa đơn kỳ trước', 'prior-cash': 'Đã điều chỉnh tiền thu kỳ trước',
+  'prior-cash-review': 'Cần kiểm điều chỉnh', 'cash-on-hold': 'Thu chờ hóa đơn', 'invoice-only': 'Hóa đơn chưa ghép BR'
+};
+const checkLabel = status => checkLabels[status] ?? statuses[status].text;
+
+const checkTypes = {
+  br: {label: 'Thu tiền', date: 'date', hub: ['pmlAmount', 'Tiền thu PML'], gl: ['gl112', 'Nợ 112 RUN112']},
+  invoice: {label: 'Hóa đơn', date: 'invoiceDate', hub: ['hubInvoiceGross', 'Tổng hóa đơn CR01'], gl: ['invoiceDebit', 'Nợ 131 RUN112']},
+  'prior-cash': {label: 'Điều chỉnh', date: 'date', hub: ['hubInvoiceGross', 'Tổng hóa đơn CR01'], gl: ['debit801', 'Nợ 338801 RUN112']}
+};
+
+function checkDisplay(row) {
+  const type = checkTypes[row.id.split('|', 1)[0]];
+  const reference = type === checkTypes.invoice && row.invoiceNo ? 'HĐ ' + row.invoiceNo : refOf(row).split(' / ')[0];
+  const day = row[type.date] ? date(row[type.date]) : '';
+  const invoice = type !== checkTypes.invoice && row.invoiceNo ? 'HĐ ' + row.invoiceNo : '';
+  const hub = row[type.hub[0]] ?? null;
+  const gl = row[type.gl[0]] ?? null;
+  const delta = hub === null || gl === null ? null : gl - hub;
+  let issue = '';
+  if (row.status === 'mismatch' && !delta) {
+    if (row.deltaInvoice) issue = 'Kiểm bút toán hóa đơn';
+    else if (row.hubInvoiceGross != null && row.invoiceDebit != null && row.hubInvoiceGross !== row.invoiceDebit) issue = 'Kiểm tổng tiền hóa đơn';
+    else issue = 'Kiểm bút toán thu tiền';
+  }
+  return {id: row.id, center: row.center, status: row.status, reference, type,
+    metadata: [type.label, day, invoice].filter(Boolean).join(' · '), hub, gl, delta, issue};
+}
+
+const checkMoney = (label, key, highlight = false) => ({
+  label, kind: 'money', value: row => row[key],
+  html: (_, value) => '<span class="check-mobile-label" aria-hidden="true">' + label + '</span><span class="' +
+    (value == null || (highlight && value === 0) ? 'null' : highlight ? 'check-difference' : '') + '">' + money(value) + '</span>'
+});
+
+const checkColumns = [
+  {label: 'Chứng từ', kind: 'check-document', width: 33, value: row => row.reference + '\n' + row.metadata,
+    html: row => '<button type="button" class="ref-button mono" data-row="' + esc(row.id) + '" aria-haspopup="dialog">' +
+      '<span>' + esc(row.reference) + '</span>' + icon('right') + '</button><small>' + esc(row.metadata) + '</small>'},
+  column('Trung tâm', 'center', 'check-center'),
+  {label: 'Kết quả', kind: 'check-result', width: 32,
+    value: row => [checkLabel(row.status), row.issue].filter(Boolean).join('\n'),
+    html: row => badge(row.status, checkLabel(row.status)) + (row.issue ? '<small>' + esc(row.issue) + '</small>' : '')},
+  checkMoney('Hub (₫)', 'hub'), checkMoney('GL (₫)', 'gl'), checkMoney('Chênh GL − Hub (₫)', 'delta', true)
 ];
 
 function checkList() {
@@ -506,9 +552,12 @@ function checkList() {
   state.page = Math.max(1, Math.min(pages, state.page));
   const offset = (state.page - 1) * pageSize;
   const rows = list.slice(offset, offset + pageSize);
-  const data = rows.length ? '<div class="table-scroll" tabindex="0" aria-label="Bảng CHECK cuộn ngang"><table class="check-table"><thead><tr>' +
-    columnHeadings(checkColumns) + '</tr></thead><tbody>' + tableRowsHtml(postingTableRows(rows, checkColumns, tableCell)) +
-    '</tbody></table></div>' :
+  const data = rows.length ? '<div class="table-scroll" tabindex="0" aria-label="Bảng kết quả đối soát"><table class="check-summary" role="table">' +
+    '<thead role="rowgroup"><tr role="row">' + columnHeadings(checkColumns) + '</tr></thead><tbody role="rowgroup">' +
+    rows.map(row => {
+      const item = checkDisplay(row);
+      return '<tr role="row">' + checkColumns.map(col => tableCell(col, item, col.value(item))).join('') + '</tr>';
+    }).join('') + '</tbody></table></div>' :
     '<div class="empty"><strong>Không tìm thấy chứng từ</strong><p>Đổi từ khóa, trạng thái hoặc phạm vi đối soát.</p></div>';
   return data + '<footer class="panel-footer"><span>' + (rows.length ? fmt(offset + 1) + '–' + fmt(offset + rows.length) + ' / ' : '') +
     fmt(list.length) + ' chứng từ</span><div class="pagination"><button type="button" class="icon-button" data-action="prev" aria-label="Trang trước"' +
@@ -518,9 +567,9 @@ function checkList() {
 }
 
 function renderCheck() {
-  const options = {review: 'Cần kiểm', all: 'Tất cả trạng thái', ...Object.fromEntries(Object.entries(statuses).map(([key, item]) => [key, item.text]))};
-  return sectionTitle('CHECK', 'Chứng từ thu tiền, hóa đơn và bút toán liên quan.',
-    button('Xuất Excel CHECK', 'download', {action: 'export-check', disabled: Boolean(state.activity) || !checkRows().length})) +
+  const options = {review: 'Cần kiểm', all: 'Tất cả trạng thái', ...Object.fromEntries(Object.keys(statuses).map(key => [key, checkLabel(key)]))};
+  return sectionTitle('CHECK', 'Bấm mã chứng từ để xem bút toán và dòng nguồn.',
+    button('Xuất Excel CHECK', 'download', {action: 'export-check', disabled: Boolean(state.activity) || !checkRows().length}), 'check-heading') +
     controls() + activityNote() + coverageNote() + '<section class="panel"><div class="check-tools">' +
     '<input id="check-search" type="search" aria-label="Tìm chứng từ" placeholder="Tìm BR, hóa đơn, L07 hoặc JN" value="' + esc(state.query) + '">' +
     '<label>Trạng thái <select id="check-filter">' + Object.entries(options).map(([key, label]) => '<option value="' + key +
@@ -821,29 +870,46 @@ function render() {
 }
 
 function renderDetail(row) {
+  const item = checkDisplay(row);
   const details = [
-    ['L07', row.center], ['Ngày thu', date(row.date)], ['REFERENCE PML', row.pmlRef], ['Transaction Reference RUN112', row.glRef],
+    ['Ngày thu / điều chỉnh', row.date && date(row.date)], ['REFERENCE PML', row.pmlRef], ['Transaction Reference RUN112', row.glRef],
     ['VN_DESC2 PML', row.pmlInvoice], ['Hóa đơn CR01', row.crInvoice], ['Hóa đơn RUN112', row.glInvoice], ['Số hóa đơn', row.invoiceNo],
-    ['Ngày hóa đơn', date(row.invoiceDate)], ['TK Có 131 khi thu', row.creditAccount], ['TK Nợ 131 hóa đơn', row.debitAccount]
+    ['Ngày hóa đơn', row.invoiceDate && date(row.invoiceDate)]
   ];
-  const amounts = [
-    ['Tiền CTB PML', row.pmlAmount], ['Nợ 112 RUN112', row.gl112], ['Chênh GL − PML', row.delta112],
-    ['Có 131', row.gl131], ['Có 338801 khi thu', row.gl801], ['Nợ 338801 điều chỉnh', row.debit801], ['Nợ 131 hóa đơn', row.invoiceDebit],
-    ['Có 338702 hóa đơn', row.gl338], ['Có 338701 hóa đơn', row.gl701], ['VAT Có 333101', row.vat], ['Chênh hóa đơn sau VAT', row.deltaInvoice],
-    ['131 còn lại Nợ − Có', row.delta131], ['Tổng tiền hóa đơn CR01', row.hubInvoiceGross],
-    ['Nợ 131 cùng BR', row.ctb131], ['Có 338702 cùng BR', row.ctb338]
-  ];
-  const list = items => '<dl class="detail-grid">' + items.map(([label, value]) => '<div><dt>' + label + '</dt><dd>' + esc(value || '—') + '</dd></div>').join('') + '</dl>';
+  const amounts = {
+    gl131: 'Có 131', gl801: 'Có 338801 khi thu', debit801: 'Nợ 338801 điều chỉnh', invoiceDebit: 'Nợ 131 hóa đơn',
+    gl338: 'Có 338702 hóa đơn', gl701: 'Có 338701 hóa đơn', vat: 'VAT Có 333101', deltaInvoice: 'Chênh hóa đơn sau VAT',
+    delta131: '131 còn lại (Nợ − Có)', hubInvoiceGross: 'Tổng tiền hóa đơn CR01',
+    ctb131: 'Nợ 131 cùng BR', ctb338: 'Có 338702 cùng BR'
+  };
+  const list = (items, layout = '') => '<dl class="detail-grid' + layout + '">' + items
+    .filter(([, value]) => value != null && value !== '')
+    .map(([label, value]) => '<div><dt>' + esc(label) + '</dt><dd>' + esc(value) + '</dd></div>').join('') + '</dl>';
+  const disclosure = (label, body) => body ? '<details class="detail-card detail-disclosure"><summary>' +
+    esc(label) + '</summary>' + body + '</details>' : '';
+  const detailTable = (label, headings, body) => '<div class="table-scroll" tabindex="0" aria-label="' + esc(label) +
+    '"><table class="detail-evidence"><thead><tr>' + headings + '</tr></thead><tbody>' + body + '</tbody></table></div>';
+  const additionalAmounts = Object.entries(amounts)
+    .filter(([key]) => row[key] != null && key !== item.type.hub[0] && key !== item.type.gl[0])
+    .map(([key, label]) => [label, money(row[key])]);
+  const accounts = [['TK Có 131', row.creditAccount], ['TK Nợ 131 hóa đơn', row.debitAccount], ...additionalAmounts];
+  const postingDetails = row.glPostings?.length || Object.values(row.ctbDescription ?? {}).some(Boolean) ?
+    detailTable('Diễn giải và bút toán', columnHeadings(postingColumns), tableRowsHtml(
+      postingTableRows([row], postingColumns, (col, record, value) => tableCell(col, record, value))
+    )) : '';
   const evidence = row.evidence.map(line => '<tr><td>' + esc(line.sheet) + ' #' + line.row + (line.sourceFile ? '<small>' + esc(line.sourceFile) + '</small>' : '') + '</td><td>' + esc(line.jn || '—') +
     '</td><td>' + esc(line.line || '—') + '</td><td class="mono">' + esc(line.ref || '—') + '</td><td>' + esc(line.account || '—') +
     '</td><td>' + esc(line.side || '—') + '</td>' + currencyCell(line.value) + '</tr>').join('');
-  detailContent.innerHTML = '<div class="detail-title"><h2>' + esc(refOf(row)) + '</h2>' + badge(row.status) +
-    '</div><section class="detail-card"><h3>Chứng từ và tài khoản</h3>' + list(details) +
-    '</section><section class="detail-card"><h3>Số tiền (₫)</h3>' + list(amounts.map(([label, value]) => [label, money(value)])) +
-    '</section><section class="detail-card"><h3>Ghi chú và việc cần kiểm</h3><p>' + esc(row.notes || '—') +
-    '</p></section><section class="detail-card"><h3>Dòng nguồn và JN</h3><div class="table-scroll"><table class="detail-evidence"><thead><tr>' +
-    ['Sheet / dòng', 'JN', 'JLN', 'Tham chiếu', 'TK', 'D/C', 'Số tiền'].map(label => '<th scope="col">' + label + '</th>').join('') +
-    '</tr></thead><tbody>' + evidence + '</tbody></table></div></section>';
+  const sourceHeadings = columnHeadings(['Sheet / dòng', 'JN', 'JLN', 'Tham chiếu', 'TK', 'Nợ/Có', 'Số tiền'].map(label => ({label})));
+  detailContent.innerHTML = '<div class="detail-title"><h2>' + esc(refOf(row)) + '</h2>' + badge(row.status, checkLabel(row.status)) +
+    '<p>' + esc(row.center + ' · ' + item.metadata) + '</p></div>' +
+    '<section class="detail-card"><h3>Đối chiếu số tiền (₫)</h3>' + list([
+      [item.type.hub[1], money(item.hub)], [item.type.gl[1], money(item.gl)], ['Chênh GL − Hub', money(item.delta)]
+    ], ' detail-comparison') + '</section>' +
+    (row.notes ? '<section class="detail-card"><h3>Ghi chú đối soát</h3><p>' + esc(row.notes) + '</p></section>' : '') +
+    disclosure('Tham chiếu chứng từ', details.some(([, value]) => value) ? list(details) : '') +
+    disclosure('Tài khoản và bút toán', (accounts.some(([, value]) => value) ? list(accounts) : '') + postingDetails) +
+    disclosure('Dòng nguồn và JN (' + fmt(row.evidence.length) + ')', evidence ? detailTable('Dòng nguồn và JN', sourceHeadings, evidence) : '');
 }
 
 function openDetail(rowId) {
@@ -877,7 +943,11 @@ function postingSheet(name, records, columns) {
 }
 
 function exportCheck() {
-  exportWorkbook('CHECK', [postingSheet('CHECK', checkRows(), checkColumns)]);
+  const rows = checkRows();
+  exportWorkbook('CHECK', [
+    postingSheet('CHECK', rows.map(checkDisplay), checkColumns),
+    postingSheet('Chi tiết CHECK', rows, checkDetailColumns)
+  ]);
 }
 
 function exportFinal() {
