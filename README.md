@@ -28,9 +28,9 @@ Việc lấy dữ liệu từ web cần tiện ích **ZHN · Kết nối Hub** b
 
 Tiện ích không tạo tab nào. Báo cáo Hub được mở trong một khung ẩn của tab Hub đang mở, đọc xong thì gỡ khung; trang trên tab đó giữ nguyên. Chưa có tab Hub hoặc phiên đã hết thì web nhắc mở hoặc đăng nhập rồi tự lấy tiếp.
 
-- **Center**: tiện ích đọc mã của từng center trong bộ lọc Payment List, rồi ghi đúng các center đã chọn lên địa chỉ: `region=1&centers=87_66_…`. Sau khi tải, web đối chiếu cột Center code với danh sách đã chọn.
-- **Đủ dòng**: trang đầu cho biết tổng số dòng, sau đó báo cáo được tải lại một lần với `ps=<tổng số dòng>`. Hub không nhận thì lật từng trang. Số dòng đọc được khác tổng số Hub báo thì web không nạp.
-- **RT01**: dùng cùng mã center và thử các tên tham số cỡ trang thường gặp. Trang không lọc theo center thì web tải cả vùng rồi giữ center đã chọn.
+- **Center**: CenterId của 101 center ghi sẵn trong `dist/centers.mjs` và được đưa thẳng vào địa chỉ. Region 1 là North, 2 là South; Nationwide được đọc lần lượt hai vùng rồi gộp lại. Hub mở center mới thì thêm mã và CenterId vào file này.
+- **Payment List**: mở `/report/PaymentList?fromDate=…&toDate=…&region=1&centers=87_98_85_12&ps=50`, đọc tổng số dòng ở chân bảng, rồi mở lại đúng địa chỉ đó với `ps=<tổng>`. Không lật trang. Số dòng đọc được khác tổng Hub báo thì web không nạp.
+- **RT01**: dùng cùng CenterId và thử các tên tham số cỡ trang thường gặp, không được thì lật từng trang. Trang không lọc theo center thì web tải cả vùng rồi giữ center đã chọn.
 - Khi lỗi, mục **Chi tiết kỹ thuật** mô tả cấu tạo trang (số bảng, nút trang, tên tham số), không có dữ liệu khách hàng.
 
 `integration/hub-extension/tai-hd-hang-loat.js` là nguyên văn công cụ "Tải HĐ hàng loạt" 1.12.0 của [Quản trị tử tế](https://quantritute.com/tools/xu-ly-hoa-don/). Công cụ chỉ gọi trang thuế, nghỉ 5 giây giữa các lần tra và không tự đọc captcha.

@@ -1,4 +1,4 @@
-import {centerScope} from './centers.mjs';
+import {centerIds, centerScope, regions} from './centers.mjs';
 import {clean, periodInfo, serialOf} from './domain.mjs';
 import {hdColumns} from './sources.mjs';
 
@@ -7,12 +7,11 @@ export const hubVersion = '2.3.0';
 export const hubMatch = 'https://hub24.apollo.vn/*';
 export const hubOrigin = 'https://hub24.apollo.vn:7777';
 export const retailOrigin = 'https://hub24.apollo.vn:3333';
-export const paymentPath = '/report/paymentlist';
+export const paymentPath = '/report/PaymentList';
 export const retailPath = '/retailreport/book-gift-pt-fee';
 export const sunPath = '/SunIntergration/dailyinterface';
 export const sunPageSize = 100;
 export const sunColumns = Object.freeze(['REFERENCE', 'T_DATE', 'ACCOUNT_CODE', 'MAIN_DESC', 'VN_DESC2', 'D_C', 'BASE_AMOUNT', 'L07', 'L08', 'L10']);
-export const northRegionId = '1';
 // BRs received in the first days of the next month can settle invoices of this period.
 export const lateDays = 5;
 export const maxRows = 60000;
@@ -40,13 +39,16 @@ export function hubJob(job) {
   return {...base, region: job.region, centers: centerScope(job.region, Array.isArray(job.centers) ? job.centers : [])};
 }
 
+// Region 1 is North and 2 is South on the Hub. A nationwide choice is read once for each.
+export function hubScopes({centers}) {
+  const north = new Set(regions.north.centers);
+  return [['1', centers.filter(code => north.has(code))], ['2', centers.filter(code => !north.has(code))]]
+    .filter(([, codes]) => codes.length).map(([regionId, codes]) => ({regionId, codes, ids: codes.map(code => centerIds[code])}));
+}
+
 // Centers go into a Hub address as IDs joined by "_", and `ps` is the number of rows on a page.
-export function paymentUrl(job, regionId, centerIds, size, page = 1) {
-  const params = new URLSearchParams({fromDate: job.from, toDate: job.to, region: regionId});
-  if (centerIds.length) params.set('centers', centerIds.join('_'));
-  params.set('ps', size);
-  if (page > 1) params.set('p', page);
-  return hubOrigin + paymentPath + '?' + params;
+export function paymentUrl(job, {regionId, ids}, size) {
+  return hubOrigin + paymentPath + '?' + new URLSearchParams({fromDate: job.from, toDate: job.to, region: regionId, centers: ids.join('_'), ps: size});
 }
 
 // RT01 is another application, so the size and page are written under every usual name.

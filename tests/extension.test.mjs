@@ -6,7 +6,7 @@ import {readSource} from '../dist/sources.mjs';
 import {readTable} from '../integration/hub-extension/pages.js';
 import {readSheets} from '../dist/workbook.mjs';
 import {available, hurry, openBrowser, site} from './browser.mjs';
-import {regions} from '../dist/centers.mjs';
+import {centerIds as ids, regions} from '../dist/centers.mjs';
 import {day} from './fixtures.mjs';
 import {mockWeb} from './mock-web.mjs';
 
@@ -54,7 +54,7 @@ const hub = {period: '2026-10', region: 'north', centers: ['HN5.NVL', 'HN7.VQ']}
 const wantedPayments = () => web.data.payments.filter(row => row.branch.center !== 'TH01.TPU');
 const total = rows => rows.reduce((sum, row) => sum + row.amount, 0);
 
-const centerIds = codes => codes.map(code => 100 + regions.nationwide.centers.indexOf(code)).join('_');
+const centerIds = codes => codes.map(code => ids[code]).join('_');
 const asked = path => web.requests.map(url => new URL(url)).filter(url => url.pathname === path);
 
 // Runs a pull and checks what every report must respect: no tab is created, and the
@@ -71,57 +71,61 @@ async function quietly(page, job) {
   return result;
 }
 
-const modes = {
-  address: 'Hub nhận bộ lọc và số dòng trên địa chỉ', capped: 'Hub giới hạn số dòng mỗi trang', form: 'Hub bỏ qua địa chỉ, chỉ nhận bộ lọc trên trang'
-};
-for (const [mode, name] of Object.entries(modes)) {
-  test('Payment List lấy đủ dòng của đúng center đã chọn khi ' + name, {skip, timeout: 120000}, async () => {
-    web.payment = mode;
-    const page = await openSite();
-    const result = await quietly(page, {...hub, source: 'pml'});
-    assert.equal(result.type, 'done', result.message);
-    const source = read('pml', result), expected = wantedPayments();
-    assert.equal(source.rows.length, expected.length);
-    assert.ok(expected.length > 40);
-    assert.equal(total(source.rows), total(expected));
-    assert.deepEqual([...new Set(source.rows.map(row => row.center))].sort(), hub.centers);
-    assert.deepEqual(result.notes, []);
-    assert.equal(result.events.some(event => event.type === 'login'), false);
-    if (mode === 'address') {
-      const [, probe, whole, ...more] = asked('/report/paymentlist').map(url => Object.fromEntries(url.searchParams));
-      const filter = {fromDate: '2026-10-01', toDate: '2026-10-31', region: '1', centers: centerIds(hub.centers)};
-      assert.deepEqual([probe, whole, more.length], [{...filter, ps: '50'}, undefined, 0].slice(0, expected.length > 50 ? 1 : 3));
-    }
-    await page.close();
-  });
-}
+const visits = () => asked('/report/PaymentList').map(url => url.search);
+const visit = (region, centers, size) => '?fromDate=2026-10-01&toDate=2026-10-31&region=' + region + '&centers=' + centerIds(centers) + '&ps=' + size;
 
-test('Payment List hơn một trang được tải lại một lần với đúng tổng số dòng', {skip, timeout: 60000}, async () => {
+test('Payment List mở đúng địa chỉ theo center đã chọn, đọc tổng rồi tải đủ một lần', {skip, timeout: 60000}, async () => {
   web.payment = 'address';
-  const page = await openSite();
-  const result = await quietly(page, {...hub, source: 'pml', centers: [...hub.centers, 'TH01.TPU', 'HN2.TH']});
-  assert.equal(result.type, 'done', result.message);
-  assert.equal(result.rows.length, web.data.payments.length);
-  assert.ok(result.rows.length > 50);
-  assert.deepEqual(asked('/report/paymentlist').slice(-2).map(url => url.searchParams.get('ps')), ['50', String(web.data.payments.length)]);
-  assert.deepEqual(result.notes, ['Center không có dòng nào trong kỳ: HN2.TH.']);
+  const page = await openSite(), few = await quietly(page, {...hub, source: 'pml'});
+  assert.equal(few.type, 'done', few.message);
+  const source = read('pml', few), expected = wantedPayments();
+  assert.equal(source.rows.length, expected.length);
+  assert.equal(total(source.rows), total(expected));
+  assert.deepEqual([...new Set(source.rows.map(row => row.center))].sort(), hub.centers);
+  assert.deepEqual(few.notes, []);
+  assert.deepEqual(visits(), [visit(1, hub.centers, 50)]);
+
+  const centers = [...hub.centers, 'TH01.TPU', 'HN2.TH'], sorted = regions.north.centers.filter(code => centers.includes(code));
+  const many = await quietly(page, {...hub, source: 'pml', centers});
+  assert.equal(many.type, 'done', many.message);
+  assert.ok(web.data.payments.length > 50);
+  assert.equal(total(read('pml', many).rows), total(web.data.payments));
+  assert.deepEqual(visits(), [visit(1, sorted, 50), visit(1, sorted, web.data.payments.length)]);
+  assert.deepEqual(many.notes, ['Center không có dòng nào trong kỳ: HN2.TH.']);
   await page.close();
 });
 
-test('Payment List đọc tab Hub của người dùng khi không tự chọn được Region', {skip, timeout: 150000}, async () => {
-  web.payment = 'manual';
-  const page = await openSite();
-  const running = pull(page, {...hub, source: 'pml'});
-  await page.waitForFunction(() => window.asked?.includes('chọn Region North'), null, {timeout: 100000});
-  const report = await context.newPage();
-  await report.goto('https://hub24.apollo.vn:7777/report/paymentlist?fromDate=2026-10-01&toDate=2026-10-31');
-  await report.click('#region li:nth-child(2)');
-  await report.selectOption('#size', '20');
-  await report.click('#search');
-  const result = await running;
-  assert.equal(result.type, 'done', result.message);
-  assert.equal(result.rows.length, web.data.payments.length);
-  await report.close();
+test('Payment List của South dùng vùng 2, Nationwide gộp cả hai vùng', {skip, timeout: 60000}, async () => {
+  const south = {...web.data.payments[0], branch: {...web.data.payments[0].branch, center: 'HCM1.DBP'}};
+  web.data.payments.push(south);
+  try {
+    web.payment = 'address';
+    const page = await openSite();
+    const one = await quietly(page, {...hub, source: 'pml', region: 'south', centers: ['HCM1.DBP']});
+    assert.equal(one.type, 'done', one.message);
+    assert.deepEqual([one.rows.length, visits()], [1, [visit(2, ['HCM1.DBP'], 50)]]);
+    const both = await quietly(page, {...hub, source: 'pml', region: 'nationwide', centers: ['HCM1.DBP', ...hub.centers]});
+    assert.equal(both.type, 'done', both.message);
+    assert.equal(total(read('pml', both).rows), total(wantedPayments()));
+    assert.deepEqual(visits(), [visit(1, hub.centers, 50), visit(2, ['HCM1.DBP'], 50)]);
+    await page.close();
+  } finally {
+    web.data.payments.pop();
+  }
+});
+
+test('Payment List có thêm dòng giữa chừng thì tải lại, thiếu dòng thì không nạp', {skip, timeout: 60000}, async () => {
+  const page = await openSite(), centers = ['HN5.NVL', 'TH01.TPU', 'HN7.VQ'], count = web.data.payments.length;
+  web.payment = 'late';
+  const late = await quietly(page, {...hub, source: 'pml', centers});
+  assert.equal(late.type, 'done', late.message);
+  assert.deepEqual([late.rows.length, visits()], [count, [visit(1, centers, 50), visit(1, centers, count - 1), visit(1, centers, count)]]);
+  web.payment = 'capped';
+  const capped = await quietly(page, {...hub, source: 'pml', centers});
+  web.payment = 'address';
+  assert.equal(capped.type, 'error');
+  assert.match(capped.message, new RegExp('Payment List báo ' + count + ' dòng nhưng đọc được 30'));
+  assert.equal(visits().length, 2);
   await page.close();
 });
 
@@ -154,6 +158,17 @@ for (const [mode, name, notes] of [['plain', 'trang bỏ qua center và số dò
     await page.close();
   });
 }
+
+test('RT01 đổi số trang trước, đổi dòng sau thì vẫn không đọc trùng trang', {skip, timeout: 60000}, async () => {
+  Object.assign(web, {retail: 'plain', lag: true});
+  const page = await openSite();
+  const result = await quietly(page, {...hub, source: 'retail'});
+  Object.assign(web, {retail: 'address', lag: false});
+  assert.equal(result.type, 'done', result.message);
+  assert.equal(result.rows.length, web.data.sales.length);
+  assert.equal(total(read('retail', result).rows), total(web.data.sales));
+  await page.close();
+});
 
 test('RT01 không cho đọc nền thì đọc trên tab RT01 người dùng mở, rồi trả tab về chỗ cũ', {skip, timeout: 60000}, async () => {
   web.framed = false;
@@ -199,13 +214,13 @@ test('báo lỗi kèm mô tả trang, không kèm dữ liệu khách hàng', {sk
   const result = await quietly(page, {...hub, source: 'pml', period: '2026-09'});
   assert.equal(result.type, 'error');
   assert.match(result.message, /không có dòng nào cho Region North và 2 center/);
-  assert.match(result.detail, /report\/paymentlist\?fromDate,toDate,region,ps · bảng /);
+  assert.match(result.detail, /report\/PaymentList\?fromDate,toDate,region,centers,ps · bảng /);
   assert.ok(!web.data.payments.some(row => result.detail.includes(row.student)));
   await page.close();
 });
 
 test('tiện ích bị Chrome dừng giữa chừng thì tự lấy lại từ đầu', {skip, timeout: 60000}, async () => {
-  web.payment = 'form';
+  web.payment = 'slow';
   const page = await openSite();
   const running = pull(page, {...hub, source: 'pml'});
   await page.waitForTimeout(3000);
@@ -213,6 +228,7 @@ test('tiện ích bị Chrome dừng giữa chừng thì tự lấy lại từ �
   const {targetInfos} = await session.send('Target.getTargets');
   await session.send('Target.closeTarget', {targetId: targetInfos.find(target => target.type === 'service_worker').targetId});
   const result = await running;
+  web.payment = 'address';
   assert.equal(result.type, 'done', result.message);
   assert.equal(result.events.filter(event => event.type === 'started').length, 2);
   assert.equal(result.rows.length, wantedPayments().length);

@@ -1,12 +1,12 @@
 import {regions} from './centers.mjs';
 import {upper} from './domain.mjs';
 import {
-  hubJob, hubMatch, hubOrigin, lateDays, maxRows, northRegionId, paymentPath, paymentUrl, retailOrigin, retailPath, retailSizes, retailUrl, sunColumns,
+  hubJob, hubMatch, hubOrigin, hubScopes, lateDays, maxRows, paymentPath, paymentUrl, retailOrigin, retailPath, retailSizes, retailUrl, sunColumns,
   sunPageSize, sunParams, sunPath, sunRanges, sunUrl, taxColumns, taxOrigin, taxRow, taxScope, todaySerial
 } from './hub-protocol.mjs';
 import {
-  closeInvoiceTool, describePage, frameName, frameState, growPage, mountFrame, prepareInvoiceTool, readInvoiceTool, readScope, readSunPage, readTable,
-  readTaxSession, removeFrame, setScope, startInvoiceTool, stillPressed, watchInvoiceTool
+  closeInvoiceTool, describePage, frameName, frameState, growPage, mountFrame, prepareInvoiceTool, readInvoiceTool, readSunPage, readTable,
+  readTaxSession, removeFrame, startInvoiceTool, watchInvoiceTool
 } from './pages.js';
 import {pmlColumns, retailColumns} from './sources.mjs';
 
@@ -16,10 +16,8 @@ const minutes = 60000;
 const loginText = 'Phiên Hub đã hết. Đăng nhập lại trên tab Hub, web sẽ tự lấy tiếp.';
 const missingText = 'Chưa có tab Hub nào đang mở. Mở Hub và đăng nhập, web sẽ tự lấy tiếp.';
 class Stopped extends Error {}
-class Incomplete extends Error {}
+const short = (label, total, count) => Error(label + ' báo ' + total + ' dòng nhưng đọc được ' + count + ', nên web không nạp để tránh sai tiền. Nạp file xuất từ Hub, và gửi ảnh phần Chi tiết kỹ thuật để chỉnh lại.');
 
-// Region and center IDs read from the Hub's own filter, kept while this worker is alive.
-const known = {regions: {north: northRegionId}, centers: {}};
 const frames = new Set();
 
 function sameReport(url, origin, path, query) {
@@ -202,23 +200,22 @@ class Run {
 // Reads a table once its content has stopped changing. `skip` is the page just read, `before`
 // the table as it was when Search was pressed, `expect` the number of rows asked for.
 // With `soft` a table that never comes gives null instead of an error.
-async function settle(run, spec, limit, label, {skip, before, expect = 0, soft} = {}) {
+async function settle(run, spec, limit, label, {skip, expect = 0, soft} = {}) {
   let mark = null, since = 0;
-  const started = Date.now();
-  const ready = await run.wait(limit, async () => {
-    const data = await run.inside(readTable, [spec]);
-    const stale = before && data?.mark === before && Date.now() - started < (data.watched && !data.busy ? 5000 : 20000);
-    return stale && await run.inside(stillPressed) ? {waiting: 'search'} : data;
-  }, data => {
+  const ready = await run.wait(limit, () => run.inside(readTable, [spec]), data => {
     if (data.down) throw Error('Hub tạm thời không phản hồi. Lấy lại sau ít phút.');
-    if (!data.headers || data.mark === skip) { mark = null; return undefined; }
+    // A page can show its new number long before its new rows, so the rows themselves must differ.
+    if (!data.headers || data.mark === skip?.mark || data.body === skip?.body) { mark = null; return undefined; }
     if (data.mark !== mark) { mark = data.mark; since = Date.now(); return undefined; }
-    // An empty table is believed only after the page has been quiet for a while.
-    const quiet = data.count ? data.count < expect ? 12000 : 600 : data.busy ? Infinity : data.watched ? 10000 : data.empty ? 20000 : 90000;
+    // Rows that do not add up to what the page says are given a minute to arrive, and an
+    // empty table is believed only after the page has been quiet for a while.
+    const said = data.end === undefined ? null : data.end - data.start + 1 === data.count;
+    const quiet = !data.count ? data.busy ? Infinity : data.watched || data.empty ? 30000 : 90000
+      : data.count >= expect && said !== false ? 600 : said ? 12000 : minutes;
     return Date.now() - since > quiet || undefined;
   }, last => {
     if (soft) return null;
-    if (last?.mark === skip && skip) throw new Incomplete(label + ' không chuyển sang trang tiếp theo.');
+    if (skip && last?.headers) throw Error(label + ' không chuyển sang trang tiếp theo.');
     throw Error('Chưa đọc được bảng ' + label + ' sau ' + Math.round(limit / minutes) + ' phút' +
       (last?.waiting === 'query' ? ' vì trang Hub đổi bộ lọc' : '') + '. Mở báo cáo này trên tab Hub để kiểm tra rồi lấy lại, hoặc nạp file xuất từ Hub.');
   });
@@ -238,8 +235,8 @@ async function followPages(run, spec, label, first) {
       run.step(label + ' · trang ' + page + ' · ' + rows.length + (total === null ? '' : '/' + total) + ' dòng');
       const clicked = await run.inside(readTable, [{...spec, anyPage: true, next: true}]);
       if (!clicked?.clicked) break;
-      data = await settle(run, {...spec, anyPage: true}, 5 * minutes, label, {skip: data.mark});
-      if (seen.has(data.mark)) throw new Incomplete(label + ' trả trùng trang ' + page + '. Bấm lấy lại.');
+      data = await settle(run, {...spec, anyPage: true}, 5 * minutes, label, {skip: data});
+      if (seen.has(data.mark)) throw Error(label + ' trả trùng trang ' + page + '. Bấm lấy lại.');
       seen.add(data.mark);
       rows = rows.concat(data.rows);
     }
@@ -247,7 +244,7 @@ async function followPages(run, spec, label, first) {
     run.paging = false;
   }
   if (total !== null && rows.length !== total) {
-    throw new Incomplete(label + ' báo ' + total + ' dòng nhưng đọc được ' + rows.length + ', nên web không nạp để tránh thiếu tiền. Nạp file xuất từ Hub, và gửi ảnh phần Chi tiết kỹ thuật để chỉnh lại.');
+    throw short(label, total, rows.length);
   }
   return {rows, notes: total === null && seen.size > 1 ? [label + ' không hiện tổng số dòng; đã đọc ' + seen.size + ' trang đến trang cuối.'] : []};
 }
@@ -285,7 +282,7 @@ async function everyRow(run, report, first) {
     const grown = await run.inside(growPage);
     if (grown?.opening) { await pause(800); continue; }
     if (!grown?.size || grown.size <= page.count) break;
-    const larger = await settle(run, spec, minutes, label, {skip: page.mark, soft: true});
+    const larger = await settle(run, spec, minutes, label, {skip: page, soft: true});
     if (!larger) break;
     page = larger;
     // The page may have written the size into its address, which gives away the name it uses.
@@ -316,9 +313,9 @@ const allCenters = new Set(regions.nationwide.centers.map(upper));
 
 // Compares the Center code column with the chosen centers. A few reports write a center
 // under a second code, which shares the part before the dot.
-function centersIn(job, {headers, rows}) {
+function centersIn(codes, {headers, rows}) {
   const column = headers.findIndex(label => plainName(label) === 'centercode');
-  const chosen = new Map(job.centers.map(code => [upper(code), code])), stems = new Map(job.centers.map(code => [upper(code).split('.')[0], code]));
+  const chosen = new Map(codes.map(code => [upper(code), code])), stems = new Map(codes.map(code => [upper(code).split('.')[0], code]));
   const present = new Set(), strays = new Set();
   for (const row of rows) {
     const code = upper(row[column]);
@@ -329,120 +326,61 @@ function centersIn(job, {headers, rows}) {
   return {present, strays: [...strays]};
 }
 
-// Turns the chosen centers into the IDs that the Hub's addresses use. The one-day range
-// keeps this first visit light: only the Center list is read.
-async function scopeIds(run) {
-  const {region, centers} = run.job;
-  const lacking = () => centers.filter(code => !known.centers[code]);
-  if (!known.regions[region] || lacking().length) {
-    run.step('Đọc mã ' + centers.length + ' center trên Hub');
-    await run.go(paymentUrl({...run.job, to: run.job.from}, known.regions[region] ?? northRegionId, [], 20));
-    let held = '', since = 0;
-    await run.wait(minutes, () => run.inside(readScope, [{path: paymentPath, region, codes: centers}]), data => {
-      if (!data.centers) return undefined;
-      Object.assign(known.regions, data.regions);
-      Object.assign(known.centers, data.centers);
-      const left = lacking(), mark = left.join();
-      if (known.regions[region] && !left.length) return true;
-      if (mark !== held) { held = mark; since = Date.now(); }
-      // The list has stopped filling, so the rest is not on the Hub.
-      return Date.now() - since > (left.length < centers.length ? 8000 : data.complete ? 20000 : Infinity) || undefined;
-    }, () => null);
-  }
-  return {regionId: known.regions[region], ids: centers.map(code => known.centers[code]).filter(Boolean), absent: lacking()};
-}
-
-// Sets Region, Center and page size on the report's own form. Returns the centers
-// missing from the Hub's list, or null when the form cannot be worked.
-async function pickScope(run, region, codes) {
-  let ready = 0, blind = 0, picked = 0, unknown = 0, whole = false;
-  return run.wait(minutes, () => run.inside(setScope, [{path: paymentPath, region, codes: whole ? [] : codes, trust: picked > 3}]), data => {
-    if (data.acted === 'region') picked++;
-    if (data.waiting === 'centers' && ++blind > 25) whole = true;
-    if (data.waiting === 'region' && ++unknown > 20) return null;
-    // The Center list is refilled after Region changes, so the form has to hold still.
-    ready = data.ready ? ready + 1 : 0;
-    return ready > 2 ? {absent: whole ? null : data.absent} : undefined;
-  }, () => null);
-}
-
-async function paymentsByForm(run, regionId) {
-  const {job} = run, label = 'Payment List', place = regions[job.region].label;
-  run.step('Chọn Region ' + place + ' và ' + job.centers.length + ' center trên bộ lọc Hub');
-  await run.go(paymentUrl(job, regionId ?? northRegionId, [], 20));
-  const scope = await pickScope(run, job.region, job.centers);
-  const before = scope && (await run.inside(readTable, [paymentSpec]))?.mark;
-  const pressed = scope && await run.inside(setScope, [{path: paymentPath, region: job.region, codes: scope.absent ? job.centers : [], trust: true, press: true}]);
-  if (pressed?.pressed) {
-    await pause(1000);
-    const first = await settle(run, paymentSpec, 10 * minutes, label, {before});
-    if (!first.count) throw Error('Payment List không có dòng nào cho Region ' + place + ' và ' + job.centers.length + ' center đã chọn trong kỳ này.');
-    return {...first, ...await followPages(run, paymentSpec, label, first)};
-  }
-
-  // The form did not answer: the user searches once in their own tab and the web reads it there.
-  const text = 'Web chưa chọn được bộ lọc trên Hub. Trên tab Hub, mở Payment List, chọn Region ' + place + ', Center và ngày rồi bấm Search; web sẽ tự đọc tiếp.';
-  await run.ask(text, {link: 'pml'});
-  for (const deadline = Date.now() + 15 * minutes; ; await pause(1500)) {
-    run.tick();
-    const tabs = (await chrome.tabs.query({url: hubMatch})).filter(tab => sameReport(tab.url, hubOrigin, paymentPath, range(job)));
-    for (const tab of tabs) {
-      const seen = (await run.call({tabId: tab.id}, readTable, [paymentSpec], 'MAIN'))?.[0]?.result;
-      if (!seen?.count) continue;
-      await run.close();
-      run.place = {tabId: tab.id, frame: false};
-      run.resume(text);
-      const first = await settle(run, paymentSpec, 10 * minutes, label);
-      return {...first, ...await followPages(run, paymentSpec, label, first)};
-    }
-    if (Date.now() > deadline) throw Error('Quá 15 phút Payment List chưa có dòng nào. Kiểm tra Region, Center và ngày trên Hub rồi bấm lấy lại.');
-  }
-}
-
+// Payment List takes the whole choice from its address. The first 50 rows come with the
+// total under the table, then the same address is opened again for that many rows.
 async function readPayments(run) {
-  const {job} = run, label = 'Payment List', {regionId, ids, absent} = await scopeIds(run), notes = [];
-  let found = null;
-  if (regionId && ids.length) {
-    run.step('Mở Payment List với ' + ids.length + ' center đã chọn');
-    const report = {label, spec: {...paymentSpec, query: range(job)}, limit: 30 * minutes, url: (size, page) => paymentUrl(job, regionId, ids, size || 50, page)};
-    await run.go(report.url(50, 1));
-    const first = await settle(run, report.spec, 10 * minutes, label, {soft: true});
-    if (first?.count && !centersIn(job, first).strays.length) {
-      try {
-        found = {...first, ...await everyRow(run, report, first)};
-      } catch (error) {
-        if (!(error instanceof Incomplete)) throw error;
-      }
+  const {job} = run, label = 'Payment List', place = regions[job.region].label, spec = {...paymentSpec, query: range(job)}, parts = [], notes = [];
+  for (const scope of hubScopes(job)) {
+    const open = async (size, expect) => {
+      await run.go(paymentUrl(job, scope, size));
+      return settle(run, spec, (expect ? 30 : 10) * minutes, label, {expect});
+    };
+    run.step('Mở Payment List với ' + scope.codes.length + ' center đã chọn');
+    let data = await open(50);
+    while (data.total > data.count) {
+      const {total} = data;
+      if (total > maxRows) throw Error(label + ' có ' + total.toLocaleString('vi-VN') + ' dòng. Chọn ít center hơn rồi lấy lại.');
+      run.step('Tải ' + total.toLocaleString('vi-VN') + ' dòng Payment List');
+      data = await open(total, total);
+      // A payment made in the meantime raises the total, which is worth another try.
+      if (data.count < total) break;
     }
-    if (found && absent.length) notes.push('Trình đơn Center trên Hub không có: ' + absent.join(', ') + '.');
+    if (data.total === null && data.count >= 50) throw Error('Không thấy tổng số dòng ở chân bảng Payment List, nên web không biết đã đủ dòng chưa. Gửi ảnh phần Chi tiết kỹ thuật để chỉnh lại.');
+    if (data.total !== null && data.count !== data.total) throw short(label, data.total, data.count);
+    const {present, strays} = centersIn(scope.codes, data), empty = scope.codes.filter(code => !present.has(code));
+    if (empty.length) notes.push('Center không có dòng nào trong kỳ: ' + empty.join(', ') + '.');
+    if (strays.length) notes.push('Hub trả thêm center ngoài lựa chọn, web không tính: ' + strays.join(', ') + '.');
+    parts.push(data);
   }
-  found ??= await paymentsByForm(run, regionId);
-  const {present} = centersIn(job, found), empty = job.centers.filter(code => !present.has(code) && !absent.includes(code));
-  if (empty.length) notes.push('Center không có dòng nào trong kỳ: ' + empty.join(', ') + '.');
-  deliver(run, found.headers, found.rows, {notes: [...notes, ...found.notes]});
+  const rows = parts.flatMap(part => part.rows);
+  if (!rows.length) throw Error('Payment List không có dòng nào cho Region ' + place + ' và ' + job.centers.length + ' center đã chọn trong kỳ này.');
+  deliver(run, parts.find(part => part.count).headers, rows, {notes});
 }
 
 async function readRetail(run) {
-  const {job} = run, label = 'RT01', {regionId, ids} = await scopeIds(run);
-  if (!regionId) throw Error('Chưa đọc được mã vùng ' + regions[job.region].label + ' trên Hub. Lấy Payment List trước rồi lấy lại RT01.');
-  const spec = {path: retailPath, query: {regionId, ...range(job)}, loose: true, anchor: ['ordercode', 'einvoice', 'paymentmethod'],
-    keys: ['ordercode', 'productname', 'productcode', 'amount'], columns: retailColumns.map(plainName), single: ['quantity', 'price', 'amount']};
-  const read = async centers => {
-    const report = {label, spec, limit: 5 * minutes, sizes: [...retailSizes], url: (size, page) => retailUrl(job, regionId, centers, size, page, report.sizes)};
-    run.step('Mở RT01' + (centers.length ? ' với ' + centers.length + ' center đã chọn' : ' của cả vùng'));
-    await run.go(report.url(0, 1));
-    const first = await settle(run, spec, (centers.length ? 4 : 10) * minutes, label, {soft: centers.length > 0});
-    if (!first || (centers.length && !first.count)) return null;
-    return {...first, ...await everyRow(run, report, first)};
-  };
-  const notes = [];
-  let found = ids.length ? await read(ids) : null;
-  // One center left out of several would mean the page misread the list, so the whole region is read instead.
-  const lone = found && job.centers.length > 1 && !centersIn(job, found).strays.length && centersIn(job, found).present.size < 2;
-  if (!found || lone) found = await read([]);
-  if (centersIn(job, found).strays.length) notes.push('RT01 không lọc center theo địa chỉ, nên web tải cả vùng rồi chỉ giữ center đã chọn.');
-  if (!found.rows.length) notes.push('RT01 không có dòng nào cho vùng và kỳ này.');
-  deliver(run, found.headers, found.rows, {notes: [...notes, ...found.notes]});
+  const {job} = run, label = 'RT01', parts = [], notes = new Set();
+  for (const {regionId, codes, ids} of hubScopes(job)) {
+    const spec = {path: retailPath, query: {regionId, ...range(job)}, loose: true, anchor: ['ordercode', 'einvoice', 'paymentmethod'],
+      keys: ['ordercode', 'productname', 'productcode', 'amount'], columns: retailColumns.map(plainName), single: ['quantity', 'price', 'amount']};
+    const read = async centers => {
+      const report = {label, spec, limit: 5 * minutes, sizes: [...retailSizes], url: (size, page) => retailUrl(job, regionId, centers, size, page, report.sizes)};
+      run.step('Mở RT01' + (centers.length ? ' với ' + centers.length + ' center đã chọn' : ' của cả vùng'));
+      await run.go(report.url(0, 1));
+      const first = await settle(run, spec, (centers.length ? 4 : 10) * minutes, label, {soft: centers.length > 0});
+      if (!first || (centers.length && !first.count)) return null;
+      return {...first, ...await everyRow(run, report, first)};
+    };
+    let found = await read(ids);
+    // One center left out of several would mean the page misread the list, so the whole region is read instead.
+    const lone = found && codes.length > 1 && !centersIn(codes, found).strays.length && centersIn(codes, found).present.size < 2;
+    if (!found || lone) found = await read([]);
+    if (centersIn(codes, found).strays.length) notes.add('RT01 không lọc center theo địa chỉ, nên web tải cả vùng rồi chỉ giữ center đã chọn.');
+    for (const note of found.notes) notes.add(note);
+    parts.push(found);
+  }
+  const rows = parts.flatMap(part => part.rows);
+  if (!rows.length) notes.add('RT01 không có dòng nào cho vùng và kỳ này.');
+  deliver(run, (parts.find(part => part.rows.length) ?? parts[0]).headers, rows, {notes: [...notes]});
 }
 
 async function readLedger(run) {

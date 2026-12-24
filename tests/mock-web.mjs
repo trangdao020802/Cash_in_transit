@@ -5,7 +5,7 @@ import {createServer} from 'node:https';
 import {tmpdir} from 'node:os';
 import {extname, join, normalize} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {regions} from '../dist/centers.mjs';
+import {centerIds, regions} from '../dist/centers.mjs';
 import {pmlColumns, retailColumns} from '../dist/sources.mjs';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
@@ -52,7 +52,7 @@ const html = (body, script = '') => '<!DOCTYPE html><meta charset="utf-8"><title
 const table = (heads, rows, id = '') => '<table' + (id ? ' id="' + id + '"' : '') + '><thead><tr>' + heads.map(name => '<th>' + name + '</th>').join('') + '</tr></thead><tbody>' +
   rows.map(row => '<tr>' + row.map(cell => '<td>' + cell + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
 const money = value => value.toLocaleString('en-US');
-const centerId = code => String(100 + regions.nationwide.centers.indexOf(code));
+const centerId = code => centerIds[code];
 
 // The Hub signs people out after a while; every page then shows the sign-in form.
 const homePage = signedIn => html(signedIn ? '<h1>Hub</h1><nav><a href="#">1</a><a href="#">Báo cáo <i class="fa fa-angle-right"></i></a></nav>'
@@ -73,48 +73,38 @@ const pagerScript = `const pager = (page, last, go) => {
     return list;
   };`;
 
-// The Hub's Payment List leaves Region blank whatever the address says. `mode` is how it answers:
-// 'address' shows what region, centers and ps in the address ask for, 'capped' does so up to 30 rows
-// a page, 'form' ignores the address and wants Region, Center and Search, 'manual' has a Region
-// list that is not a <select>, so only a person can pick it.
+// The Hub's Payment List leaves Region blank whatever the address says, but follows the address:
+// region, centers and ps. `mode` is what goes differently: 'late' gains a payment after the first
+// visit, 'capped' shows 30 rows at most, 'slow' takes six seconds.
 function paymentPage(url, data, mode) {
   const query = url.searchParams, inPeriod = query.get('fromDate') === '2026-10-01' && query.get('toDate') === '2026-10-31';
-  const rows = (inPeriod ? data.payments : []).map((row, index) => ({center: row.branch.center, cells: pmlColumns.map(name => ({'No.': index + 1, 'Center code': row.branch.center, 'Payment type': 'New',
+  const ids = (query.get('centers') ?? '').split('_'), side = {1: regions.north.centers, 2: regions.south.centers}[query.get('region')] ?? [];
+  const all = (inPeriod ? data.payments : []).filter(({branch}) => side.includes(branch.center) && ids.includes(centerId(branch.center)));
+  const asked = Number(query.get('ps') || 20), size = mode === 'capped' ? Math.min(asked, 30) : asked, total = all.length - (mode === 'late' && asked === 50 ? 1 : 0);
+  const rows = all.slice(0, Math.min(size, total)).map((row, index) => pmlColumns.map(name => ({'No.': index + 1, 'Center code': row.branch.center, 'Payment type': 'New',
     'Invoice date': pad(row.day) + '/10/2026', 'VAT Invoice No.': pad(row.number, 7), 'Student Name': row.student, KOC: 'Primary', 'Final payment invoice amount': money(row.amount),
-    Method: row.method, 'Card Type Bank': row.bank}[name] ?? ''))}));
-  const lists = Object.fromEntries(['nationwide', 'north', 'south'].map((name, index) => [index, regions[name].centers.map(code => [centerId(code), code])]));
-  const region = mode === 'manual' ? '<ul id="region"><li>Nationwide</li><li data-region="1">North</li><li>South</li></ul>'
-    : '<select id="region"><option value="?" selected></option><option value="number:0">Nationwide</option><option value="number:1">North</option><option value="number:2">South</option></select>';
-  return html('<div><label>Region</label>' + region + '</div><div><label>Center</label><select id="centers" multiple></select></div><button type="button">Export</button><button type="button" id="search">Search</button>' +
+    Method: row.method, 'Card Type Bank': row.bank}[name] ?? '')));
+  return html('<div><label>Region</label><select id="region"><option value="?" selected></option><option>North</option><option>South</option></select></div><button type="button">Search</button>' +
     '<table><tr><td>From</td><td>To</td></tr><tr><td colspan="51">Center summary</td></tr></table><div id="report"></div>' +
     '<div>Show <select id="size"><option value="?" selected></option><option>10</option><option>20</option></select> entries</div>',
-  `const mode = ${JSON.stringify(mode)}, rows = ${JSON.stringify(rows)}, lists = ${JSON.stringify(lists)}, heads = ${JSON.stringify(pmlColumns)};
+  `const rows = ${JSON.stringify(rows)}, total = ${total}, last = ${Math.max(1, Math.ceil(total / size))};
     ${pagerScript}
-    const query = new URLSearchParams(location.search), at = id => document.getElementById(id), model = {region: null, centers: [], size: null};
-    const fill = id => { at('centers').innerHTML = lists[id].map(([value, code]) => '<option value="number:' + value + '">' + code + ' - Center</option>').join(''); model.centers = []; };
     const line = (tag, cells) => '<tr>' + cells.map(cell => '<' + tag + '>' + cell + '</' + tag + '>').join('') + '</tr>';
-    const draw = (region, centers, size, page) => {
-      const codes = region === null ? [] : lists[region].filter(([id]) => !centers.length || centers.includes(id)).map(item => item[1]);
-      const all = rows.filter(row => codes.includes(row.center)), start = (page - 1) * size, part = all.slice(start, start + size);
-      at('report').innerHTML = '<table><thead>' + line('th', heads) + '</thead><tbody>' + part.map(row => line('td', row.cells)).join('') + '</tbody></table>' +
-        (part.length ? '<div>Showing ' + (start + 1) + ' to ' + (start + part.length) + ' of ' + all.length.toLocaleString('en-US') + ' entries</div>' : '');
-      if (all.length) at('report').append(pager(page, Math.ceil(all.length / size), next => draw(region, centers, size, next)));
-    };
-    if (mode === 'manual') for (const item of at('region').children) item.onclick = () => { model.region = item.dataset.region; };
-    else at('region').onchange = () => { model.region = at('region').value.split(':')[1]; setTimeout(fill, 500, model.region); };
-    at('centers').onchange = () => { model.centers = [...at('centers').selectedOptions].map(option => option.value.split(':')[1]); };
-    at('size').onchange = () => { model.size = at('size').value; };
-    at('search').onclick = () => { setTimeout(draw, 400, model.region, model.centers, Number(model.size ?? 20), 1); };
     window.jQuery = {active: 1};
-    setTimeout(() => { window.jQuery.active = 0; }, 400);
-    const own = ['address', 'capped'].includes(mode), size = Number(query.get('ps') || 20);
-    setTimeout(draw, 300, own ? query.get('region') : null, (own && query.get('centers') || '').split('_').filter(Boolean), mode === 'capped' ? Math.min(size, 30) : size, Number(query.get('p') || 1));`);
+    setTimeout(() => {
+      window.jQuery.active = 0;
+      const report = document.getElementById('report');
+      report.innerHTML = '<table><thead>' + line('th', ${JSON.stringify(pmlColumns)}) + '</thead><tbody>' + rows.map(cells => line('td', cells)).join('') + '</tbody></table>' +
+        (rows.length ? '<div>Showing 1 to ' + rows.length + ' of ' + total.toLocaleString('en-US') + ' entries</div>' : '');
+      if (rows.length) report.append(pager(1, last, () => {}));
+    }, ${mode === 'slow' ? 6000 : 300});`);
 }
 
 // The second table has a heading of two rows, a total on its first line, a selection column without
 // a name, and one order code spanning the products of the order. `mode` is what the address can do:
 // 'address' takes centers and pageSize, 'plain' takes neither, 'first' reads only the first center.
-function retailPage(url, data, mode) {
+// With `lag` a new page shows its number and row count at once and its rows three seconds later.
+function retailPage(url, data, mode, lag) {
   const query = url.searchParams, ok = query.get('regionId') === '1' && query.get('fromDate') === '2026-10-01' && query.get('isFree') === 'false';
   const asked = (query.get('centers') ?? '').split('_').filter(Boolean), kept = mode === 'plain' ? [] : mode === 'first' ? asked.slice(0, 1) : asked;
   const size = mode === 'plain' ? 6 : Number(query.get('pageSize') || 6);
@@ -132,8 +122,15 @@ function retailPage(url, data, mode) {
       for (let index = 0; index < part.length; index += 2) body += pair(part[index], part[index + 1]);
       const grid = document.getElementById('grid');
       grid.innerHTML = '<table><thead><tr><th rowspan="2"></th><th colspan="9">Order</th><th colspan="6">Product</th></tr>' + line('th', heads) + '</thead></table><table><tbody>' +
-        (rows.length ? body : '<tr><td colspan="16">No data</td></tr>') + '</tbody></table>' + (rows.length ? '<div>' + ((page - 1) * size + 1) + '-' + Math.min(rows.length, page * size) + ' of ' + rows.length + '</div>' : '');
-      grid.append(pager(page, last, draw));
+        (rows.length ? body : '<tr><td colspan="16">No data</td></tr>') + '</tbody></table>' + (rows.length ? '<div id="count">' + count(page) + '</div>' : '');
+      grid.append(pager(page, last, turn));
+    };
+    const count = page => ((page - 1) * size + 1) + '-' + Math.min(rows.length, page * size) + ' of ' + rows.length;
+    const turn = page => {
+      if (!${lag}) return draw(page);
+      document.getElementById('count').textContent = count(page);
+      document.querySelector('#grid ul').replaceWith(pager(page, Math.ceil(rows.length / size), turn));
+      setTimeout(draw, 3000, page);
     };
     setTimeout(draw, 300, 1);`);
 }
@@ -182,7 +179,7 @@ export async function mockWeb(data = dataset(), custom = () => false) {
   const folder = mkdtempSync(join(tmpdir(), 'zhn-mock-'));
   execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-keyout', join(folder, 'key.pem'), '-out', join(folder, 'cert.pem'),
     '-days', '2', '-subj', '/CN=mock'], {stdio: 'ignore'});
-  const requests = [], web = {data, requests, payment: 'address', retail: 'address', signedIn: true, framed: true, captcha: '', slip: false};
+  const requests = [], web = {data, requests, payment: 'address', retail: 'address', signedIn: true, framed: true, captcha: '', slip: false, lag: false};
   const server = createServer({key: readFileSync(join(folder, 'key.pem')), cert: readFileSync(join(folder, 'cert.pem'))}, (request, response) => {
     const url = new URL(request.url, 'https://' + request.headers.host);
     const send = (body, type = 'text/html', status = 200, headers = {}) => { response.writeHead(status, {'content-type': type + '; charset=utf-8', ...headers}); response.end(body); };
@@ -193,7 +190,7 @@ export async function mockWeb(data = dataset(), custom = () => false) {
       if (!web.signedIn && !/hub=1/.test(request.headers.cookie ?? '')) return send(homePage(false));
       if (path === '/home') return send(homePage(true));
       if (path === '/report/paymentlist') return send(paymentPage(url, data, web.payment));
-      if (path === '/retailreport/book-gift-pt-fee') return send(retailPage(url, data, web.retail), 'text/html', 200, web.framed ? {} : {'x-frame-options': 'DENY'});
+      if (path === '/retailreport/book-gift-pt-fee') return send(retailPage(url, data, web.retail, web.lag), 'text/html', 200, web.framed ? {} : {'x-frame-options': 'DENY'});
       if (path === '/sunintergration/dailyinterface') return send(ledgerPage(data));
       return send('', 'text/html', 404);
     }
