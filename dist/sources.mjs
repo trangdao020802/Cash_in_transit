@@ -143,6 +143,26 @@ function dateIssue(serial, info) {
   return serial ? 'ngày ' + dateText(serial) + ' nằm ngoài kỳ ' + info.label : 'ngày trống hoặc không hợp lệ';
 }
 
+// What makes a RUN112 line a tuition receipt, in the order the lines are sifted. A description
+// can name a customer, so an error never quotes it.
+const receiptRules = [
+  {at: 0, need: 'có mã BR', test: value => /br/i.test(value)},
+  {at: 2, need: 'là tài khoản 112', test: value => value.includes('112')},
+  {at: 5, need: 'là D (bên Nợ)', test: value => upper(value) === 'D'},
+  {at: 3, need: 'có chữ Tuition', test: value => /tuition/i.test(value), hidden: true},
+  {at: 7, need: 'là TUIT01', test: value => upper(value) === 'TUIT01'}
+];
+
+// Names the rule that removed the last lines and what those lines hold instead.
+function noReceipts(inPeriod, refused, info) {
+  const stage = refused.findLastIndex(group => group.length), group = refused[stage], {at, need, hidden} = receiptRules[stage];
+  const column = layouts.gl.columns[at], count = value => value.toLocaleString('vi-VN') + ' dòng', seen = new Map();
+  for (const {value} of group) seen.set(value, (seen.get(value) ?? 0) + 1);
+  const values = [...seen].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([value, times]) => (value ? '"' + value.slice(0, 30) + '"' : 'trống') + ' (' + count(times) + ')');
+  return Error('RUN112 có ' + count(inPeriod) + ' kỳ ' + info.label + ' nhưng không có dòng nào để đối soát, nên web không nạp. Lọc đến cột ' + column + ' còn ' + count(group.length) +
+    ' và bị loại hết, vì ' + column + ' phải ' + need + (hidden ? '' : ' mà file đang ghi ' + values.join(', ')) + '. Ví dụ: dòng ' + group[0].no + '.');
+}
+
 // The invoice tool's names for the states the tax portal reports.
 const toolStates = {'hoa don moi': 'Hóa đơn gốc', 'da bi thay the': 'Bị thay thế', 'da bi dieu chinh': 'Bị điều chỉnh', 'da bi huy': 'Đã hủy'};
 
@@ -197,18 +217,26 @@ const builders = {
     });
   },
   gl(lines, info, issues, map, meta) {
-    const rows = [];
+    const rows = [], refused = receiptRules.map(() => []);
     for (const {no, cells} of lines) {
-      const date = parseDate(cells[1]);
-      if (!date) continue;
+      const date = parseDate(cells[1]), values = cells.map(clean), [ref, , account, description, base, , l07] = values;
+      const failed = receiptRules.findIndex(({at, test}) => !test(values[at]));
+      if (!date) {
+        if (failed < 0) issues.add(no, 'Transaction Date', cells[1], 'ngày trống hoặc không hợp lệ');
+        continue;
+      }
       if (info.has(date)) meta.inPeriod = (meta.inPeriod ?? 0) + 1;
-      const [ref, , account, description, base, side, l07, l08] = cells.map(clean);
-      if (date < info.start || !/br/i.test(ref) || !account.includes('112') || upper(side) !== 'D' || upper(l08) !== 'TUIT01' ||
-          !/tuition/i.test(description)) continue;
+      if (date < info.start) continue;
+      if (failed >= 0) {
+        refused[failed].push({no, value: values[receiptRules[failed].at]});
+        continue;
+      }
       const amount = parseAmount(cells[4]);
       if (amount === null) issues.add(no, 'Base Amount', base, 'số tiền không hợp lệ');
       rows.push({no, ref, date, account, description, amount, l07: upper(l07)});
     }
+    issues.stop();
+    if (meta.inPeriod && !rows.length) throw noReceipts(meta.inPeriod, refused, info);
     return rows;
   },
   ctb(lines) {

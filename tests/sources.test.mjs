@@ -65,6 +65,20 @@ test('RUN112 chỉ giữ BR Nợ 112 học phí từ đầu kỳ', () => {
   assert.deepEqual([link.token, link.date, link.side], ['NVL0210202600000012', day(5), 'C']);
 });
 
+test('RUN112 không còn dòng nào sau khi lọc thì báo cột và giá trị đã loại, không nạp 0 dòng', () => {
+  const [sheet] = glSheets([glRow('BRV1', day(3), 'Tuition by Card NVL', 100), glRow('BRV2', day(4), 'Tuition Cash NVL', 50), glRow('JV1', day(4), 'Tuition Cash NVL', 50)]);
+  const heads = sheet.rows.find(row => row.no === 7).cells;
+  const load = (name, value) => () => read('gl', [{...sheet, rows: sheet.rows.map(row => row.no < 8 ? row
+    : {...row, cells: row.cells.map((cell, index) => index === heads.indexOf(name) ? value : cell)})}]);
+  assert.throws(load('L08', ''), /RUN112 có 3 dòng kỳ 10\/2026 nhưng không có dòng nào để đối soát.*còn 2 dòng.*L08.*TUIT01.*trống \(2 dòng\).*dòng 8/);
+  assert.throws(load('L08', 0), /L08.*"0" \(2 dòng\)/);
+  assert.throws(load('Debit/Credit', 'Debit'), /Debit\/Credit.*"Debit" \(2 dòng\)/);
+  assert.throws(load('Account Code', 338702), /Account Code.*112.*"338702" \(2 dòng\)/);
+  assert.throws(load('Transaction Reference', 'JV7'), /Transaction Reference.*BR/);
+  assert.throws(load('Description', 'Nguyen Van A nop tien'), error => /Description.*Tuition/.test(error.message) && !error.message.includes('Nguyen'));
+  assert.throws(load('Transaction Date', '12/25/2026'), /Transaction Date.*12\/25\/2026/);
+});
+
 test('RUN112 lấy đúng sheet RUN112, tiêu đề dòng 7, dữ liệu từ dòng 8', () => {
   const [run] = glSheets([glRow('BRV1', day(3), 'Tuition by Card NVL', 100)]);
   const other = {name: 'Sheet1', rows: glSheets([glRow('BRV9', day(3), 'Tuition by Card NVL', 900)])[0].rows};
