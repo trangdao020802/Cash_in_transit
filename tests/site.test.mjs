@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import {after, before, test} from 'node:test';
+import {readSheets} from '../dist/workbook.mjs';
+import {workbook} from '../dist/xlsx-export.mjs';
+import {available, openBrowser, site} from './browser.mjs';
+import {day} from './fixtures.mjs';
+import {branches, mockWeb} from './mock-web.mjs';
+
+const skip = available ? false : 'Máy này không có Playwright.';
+let web, context, page;
+const errors = [];
+
+before(async () => {
+  if (skip) return;
+  web = await mockWeb();
+  context = await openBrowser(web.args, {viewport: {width: 1360, height: 900}});
+  page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(site);
+  await page.waitForSelector('.source-lines');
+});
+after(async () => {
+  await context?.close();
+  web?.close();
+});
+
+const state = slot => page.locator('[data-slot="' + slot + '"] .pill').first().innerText();
+const settled = () => page.waitForFunction(() => document.querySelector('#content').getAttribute('aria-busy') === 'false');
+const go = async hash => { await page.click('.navigation a[href="#' + hash + '"]'); await page.waitForSelector('#content[data-page="' + hash + '"]'); };
+// Invoice numbers restart in every center, so a row is found by both.
+const paymentRow = async row => {
+  const [center, , invoice] = await row.locator('td').allInnerTexts();
+  return page.locator('.payment-table tbody tr').filter({has: page.locator('td:nth-child(1)', {hasText: center})}).filter({has: page.locator('td:nth-child(3)', {hasText: invoice})});
+};
+const save = async selector => {
+  const [file] = await Promise.all([page.waitForEvent('download'), page.click(selector)]);
+  const chunks = [];
+  for await (const chunk of await file.createReadStream()) chunks.push(chunk);
+  return {name: file.suggestedFilename(), bytes: Buffer.concat(chunks)};
+};
+
+test('chọn kỳ, vùng, center rồi lấy đủ nguồn và lập bút toán', {skip, timeout: 120000}, async () => {
+  await page.fill('[data-input="period"]', '2026-10');
+  await page.waitForFunction(() => document.querySelector('#period-label').textContent === 'Kỳ 10/2026');
+  await page.selectOption('[data-input="region"]', 'nationwide');
+  assert.equal(await page.locator('.center-picker summary').innerText(), 'Tất cả 101 center');
+  await page.selectOption('[data-input="region"]', 'north');
+  await page.click('.center-picker summary');
+  await page.click('[data-action="centers-none"]');
+  for (const {center} of branches) await page.check('[name="center"][value="' + center + '"]');
+  await page.click('[data-action="centers-done"]');
+  assert.equal(await page.locator('.center-picker summary').innerText(), '3/50 center');
+
+  await page.click('[data-action="pull-all"]');
+  await page.waitForFunction(() => ['pml', 'retail', 'ctb'].every(slot => document.querySelector('[data-slot="' + slot + '"] .pill').textContent === 'Đã nạp'), null, {timeout: 60000});
+
+  for (const [slot, account] of [['hd1', '0101000001'], ['hd2', '0101000002-001']]) {
+    await settled();
+    await page.click('[data-action="pull"][data-slot="' + slot + '"]');
+    await page.waitForFunction(slot => document.querySelector('[data-slot="' + slot + '"] .pill').textContent === 'Chờ đăng nhập', slot, {timeout: 20000});
+    const portal = context.pages().find(tab => tab.url().includes('hoadondientu'));
+    if (slot === 'hd2') await portal.click('#out');
+    await portal.fill('#account', account);
+    await portal.click('#in');
+    await page.waitForFunction(slot => document.querySelector('[data-slot="' + slot + '"] .pill').textContent === 'Đã nạp', slot, {timeout: 30000});
+    await page.waitForFunction(() => document.visibilityState === 'visible');
+  }
+
+  const heads = ['Transaction Reference', 'Transaction Date', 'Account Code', 'Description', 'Base Amount', 'Debit/Credit', 'L07', 'L08'];
+  const gl = await workbook([{name: 'RUN112', rows: [heads, ...web.data.bank.map(([ref, received, ...rest]) => [ref, {v: day(received), format: 'date'}, ...rest])]}]);
+  const chooser = page.waitForEvent('filechooser');
+  await page.click('[data-action="file"][data-slot="gl"]');
+  await (await chooser).setFiles({name: 'RUN112.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from(gl)});
+  await page.waitForFunction(() => document.querySelector('[data-slot="gl"] .pill').textContent === 'Đã nạp');
+  assert.equal(await state('gl'), 'Đã nạp');
+
+  await go('result');
+  const cells = await page.locator('.result-table tbody tr').evaluateAll(rows => rows.map(row => [row.cells[0].querySelector('button').textContent, row.cells[6].innerText]));
+  assert.deepEqual(cells, branches.map(({center}) => [center, 'Khớp']).sort((a, b) => cells.findIndex(row => row[0] === a[0]) - cells.findIndex(row => row[0] === b[0])));
+  await go('centers');
+  const learned = await page.locator('[data-code="HN5.NVL"][data-field]').evaluateAll(inputs => inputs.map(input => input.value));
+  assert.deepEqual(learned.slice(0, 5), ['HN0005.NVL', '131NVL01', 'C26TVL', 'NVL', 'AHN']);
+
+  await go('journal');
+  const expected = web.data.invoices.filter(row => row.number % 5 === 0 && row.day > 3);
+  assert.match(await page.locator('.view-heading p').innerText(), new RegExp('^' + expected.length + ' hóa đơn'));
+  await page.fill('[data-business="AHN"]', 'jv26100000077');
+  await page.press('[data-business="AHN"]', 'Tab');
+  await page.waitForFunction(() => document.querySelector('td:nth-child(2)').textContent === 'JV26100000077');
+  const {name, bytes} = await save('[data-what="journal"]');
+  assert.equal(name, 'TIEN_DANG_CHUYEN_10.26.xlsx');
+  const [sheet] = await readSheets(new File([bytes], name));
+  assert.equal(sheet.rows.length, 1 + 2 * expected.length);
+  assert.deepEqual(errors, []);
+});
+
+test('chọn BR, bỏ ghép và giữ lựa chọn sau khi tải lại trang', {skip, timeout: 60000}, async () => {
+  await go('receipts');
+  const row = page.locator('.payment-table tbody tr', {hasText: 'Tự ghép'}).first();
+  const same = await paymentRow(row);
+  await row.locator('button').click();
+  await page.click('#detail [data-action="pair"][data-br=""]');
+  await settled();
+  assert.match(await same.innerText(), /1 BR cùng tiền/);
+  await page.reload();
+  await page.waitForSelector('.payment-table');
+  assert.match(await same.innerText(), /1 BR cùng tiền/);
+  await same.locator('button').click();
+  await page.click('#choices [data-action="pair"]');
+  await settled();
+  assert.match(await same.innerText(), /Ghép tay/);
+
+  const transit = page.locator('.payment-table tbody tr.tone-yellow').first();
+  const marked = await paymentRow(transit);
+  await transit.locator('button').click();
+  await page.click('#detail [data-action="mark"][data-value="false"]');
+  await settled();
+  assert.match(await marked.innerText(), /Cần kiểm tra/);
+  assert.deepEqual(errors, []);
+});
+
+test('file sai chỉ ra dòng lỗi và không thay dữ liệu đang có', {skip, timeout: 30000}, async () => {
+  await go('load');
+  const before = await page.locator('[data-slot="pml"] .source-count').innerText();
+  const chooser = page.waitForEvent('filechooser');
+  await page.click('[data-action="file"][data-slot="pml"]');
+  await (await chooser).setFiles({name: 'sai.csv', mimeType: 'text/csv', buffer: Buffer.from('Center code,Invoice date\nHN5.NVL,05/10/2026\n')});
+  await page.waitForSelector('[data-slot="pml"] .source-error');
+  assert.match(await page.locator('[data-slot="pml"] .source-error').innerText(), /thiếu cột/);
+  assert.equal(await page.locator('[data-slot="pml"] .source-count').innerText(), before);
+  assert.deepEqual(errors, []);
+});
+
+test('dừng giữa chừng thì không nguồn nào bị báo lỗi và lấy lại được', {skip, timeout: 40000}, async () => {
+  await page.fill('[data-input="period"]', '2026-09');
+  await page.waitForFunction(() => document.querySelector('#period-label').textContent === 'Kỳ 09/2026');
+  await page.click('[data-action="pull-all"]');
+  await page.click('[data-action="stop"]');
+  await page.waitForSelector('[data-action="pull-all"]:not([disabled])');
+  assert.deepEqual(await page.locator('.source-lines .pill').allInnerTexts(), Array(6).fill('Chưa có'));
+  await page.fill('[data-input="period"]', '2026-10');
+  await page.waitForFunction(() => document.querySelector('#period-label').textContent === 'Kỳ 10/2026');
+  await page.click('[data-action="pull"][data-slot="pml"]');
+  await page.waitForSelector('[data-slot="pml"] [data-action="stop"]');
+  await page.waitForFunction(() => document.querySelector('[data-slot="pml"] .pill').textContent === 'Đã nạp', null, {timeout: 20000});
+  assert.deepEqual(errors, []);
+});

@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5e9d8">
-  <meta name="description" content="Đối soát Cash to Bank, hóa đơn và sổ GL theo kỳ kế toán từ PML, RUN112 và CR01.">
-  <title>ZHN · Đối soát Hub – GL</title>
+  <meta name="description" content="Đối soát Payment List, RT01 và hóa đơn bán ra với tiền về trên RUN112, lập bút toán tiền đang chuyển.">
+  <title>ZHN · Đối soát tiền đang chuyển</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css">
   <script type="module" src="./app.mjs"></script>
@@ -14,41 +14,40 @@
   <a class="skip" href="#content">Đến nội dung</a>
   <div class="site-frame">
     <header class="masthead">
-      <a href="#overview" class="brand">
+      <a href="#load" class="brand">
         <span class="brand-logo" data-icon="logo"></span>
-        <span><strong>ZHN</strong><small>Đối soát kế toán</small></span>
+        <span><strong>ZHN</strong><small>Tiền đang chuyển</small></span>
       </a>
-      <nav id="site-navigation" class="navigation" aria-label="Trang đối soát">
-        <a href="#overview" data-view="overview">Tổng quan</a>
-        <a href="#final" data-view="final">Final</a>
-        <a href="#check" data-view="check">CHECK</a>
-        <a href="#sources" data-view="sources">Nguồn dữ liệu</a>
-        <a href="#guide" data-view="guide">Hướng dẫn</a>
+      <nav id="site-navigation" class="navigation" aria-label="Các trang">
+        <a href="#load">Nạp dữ liệu</a>
+        <a href="#result">Kết quả</a>
+        <a href="#receipts">Ghép BR</a>
+        <a href="#journal">Bút toán 113</a>
+        <a href="#centers">Center</a>
       </nav>
       <div class="masthead-actions">
-        <span id="mode" class="mode"><i></i> Dữ liệu mẫu</span>
+        <a id="period-label" class="mode local" href="#load">Kỳ</a>
         <button id="menu" type="button" class="icon-button mobile-menu" aria-label="Mở điều hướng" aria-controls="site-navigation" aria-expanded="false" data-icon="menu"></button>
       </div>
     </header>
     <main id="content" class="content" tabindex="-1" aria-busy="true">
-      <section class="loading" aria-live="polite"><span class="spinner"></span>Đang mở trang đối soát…</section>
+      <section class="loading" aria-live="polite"><span class="spinner"></span>Đang mở dữ liệu đã lưu…</section>
     </main>
-    <footer class="site-footer"><span data-icon="shield"></span>Dữ liệu đã nạp được lưu trên trình duyệt này.</footer>
+    <footer class="site-footer"><span data-icon="shield"></span>Dữ liệu chỉ lưu trên trình duyệt này. Web và tiện ích không lưu mật khẩu.</footer>
   </div>
   <div id="status" class="status-toast" role="status" aria-live="polite"></div>
-  <div id="cell-source" class="cell-source" role="tooltip" hidden></div>
   <dialog id="detail" class="drawer" aria-labelledby="detail-title">
-    <div class="drawer-head"><div id="detail-title">Chi tiết chứng từ</div><button type="button" class="icon-button" data-close aria-label="Đóng chi tiết" data-icon="x"></button></div>
+    <div class="drawer-head"><div id="detail-title"></div><button type="button" class="icon-button" data-close aria-label="Đóng" data-icon="x"></button></div>
     <div id="detail-content" class="drawer-content"></div>
   </dialog>
   <dialog id="confirmation" class="confirmation" aria-labelledby="confirm-title">
     <form method="dialog">
-      <h2 id="confirm-title">Xóa dữ liệu đã nạp?</h2>
-      <p>Thao tác xóa dữ liệu đối soát đã lưu trên trình duyệt này.</p>
-      <div class="button-row"><button class="button secondary" value="cancel" autofocus>Hủy</button><button class="button danger" value="confirm">Xóa dữ liệu</button></div>
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <div class="button-row"><button class="button secondary" value="cancel" autofocus>Hủy</button><button id="confirm-yes" class="button danger" value="confirm"></button></div>
     </form>
   </dialog>
-  <input id="file" type="file" accept=".xlsx,.xlsm,.ods,.csv,.tsv,.txt" hidden>
-  <noscript>Vui lòng bật JavaScript để nạp tệp và chạy đối soát.</noscript>
+  <input id="file" type="file" hidden>
+  <noscript>Bật JavaScript để dùng trang này.</noscript>
 </body>
 </html>

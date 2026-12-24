@@ -27,11 +27,11 @@
 
 ## Tasks
 
-- [ ] **1. Quy tắc nền** · `dist/domain.mjs`, `dist/centers.mjs`, `tests/domain.test.mjs`. Chuẩn hóa chữ, ngày, số tiền, kỳ; danh sách vùng 101/50/51 center.
-- [ ] **2. Đọc nguồn** · `dist/sources.mjs`, `dist/workbook.mjs`, `tests/sources.test.mjs`. `readSource(kind, sheets, period)` cho pml, retail, hd, gl, ctb; `mergeInvoices`; `readDirectory`.
-- [ ] **3. Đối soát** · `dist/reconcile.mjs`, `tests/reconcile.test.mjs`. `reconcile({period, directory, sources, decisions})`, `receiptChoices`, `autoPick`. So với tháng 10 bằng script ngoài repo.
-- [ ] **4. Báo cáo và xuất file** · `dist/reports.mjs`, `dist/xlsx-export.mjs`, `tests/reports.test.mjs`. TOTAL_PUB, CHECK, bút toán 113, Tổng hợp, ZIP từng center.
-- [ ] **5. Tiện ích Hub** · `dist/hub-protocol.mjs`, `integration/hub-extension/*`, `tests/extension.test.mjs`. Payment List, RT01 bảng 2, CTB.
-- [ ] **6. Hóa đơn bán ra** · `dist/tax-protocol.mjs`, `integration/hub-extension/*`. Hai tài khoản, đổi cột sang HD.
-- [ ] **7. Giao diện** · `dist/index.html`, `dist/app.mjs`, `dist/styles.css`, `dist/worker.mjs`. Xóa `accounting.mjs`, `demo.mjs`, `hub-tables.mjs`.
-- [ ] **8. Chạy thử, README, đóng gói tiện ích, đẩy nhánh.**
+- [x] **1. Quy tắc nền** · `dist/domain.mjs`, `dist/centers.mjs`, `tests/domain.test.mjs`. Chuẩn hóa chữ, ngày, số tiền, kỳ; danh sách vùng 101/50/51 center.
+- [x] **2. Đọc nguồn** · `dist/sources.mjs`, `dist/workbook.mjs`, `tests/sources.test.mjs`. `readSource(kind, sheets, period)` cho pml, retail, hd, gl, ctb; `mergeInvoices`; `readDirectory`.
+- [x] **3. Đối soát** · `dist/reconcile.mjs`, `tests/reconcile.test.mjs`. `reconcile({period, directory, sources, decisions})`, `receiptChoices`, `autoPick`. So với tháng 10 bằng script ngoài repo.
+- [x] **4. Báo cáo và xuất file** · `dist/reports.mjs`, `dist/xlsx-export.mjs`, `tests/reconcile.test.mjs`. TOTAL_PUB, CHECK, bút toán 113, Tổng hợp, ZIP từng center.
+- [x] **5. Tiện ích Hub** · `dist/hub-protocol.mjs`, `integration/hub-extension/*`, `tests/extension.test.mjs`. Payment List, RT01 bảng 2, CTB.
+- [x] **6. Hóa đơn bán ra** · `dist/hub-protocol.mjs`, `integration/hub-extension/*`. Hai tài khoản, đổi cột sang HD.
+- [x] **7. Giao diện** · `tests/site.test.mjs`, `dist/index.html`, `dist/app.mjs`, `dist/styles.css`, `dist/worker.mjs`. Xóa `accounting.mjs`, `demo.mjs`, `hub-tables.mjs`.
+- [x] **8. Chạy thử, README, đóng gói tiện ích, đẩy nhánh.**

@@ -78,6 +78,7 @@ class Run {
         if (!shown) {
           shown = true;
           deadline = Date.now() + 10 * minutes;
+          this.asked = true;
           await this.show(tabId);
           this.post({type: 'login', text: loginText});
         }
@@ -323,6 +324,7 @@ async function readInvoices(run) {
   const ask = async text => {
     if (asked === text) return;
     asked = text;
+    run.asked = true;
     await run.show(tabId);
     run.text = 'Chờ đăng nhập cổng thuế';
     run.post({type: 'login', text});
@@ -415,6 +417,8 @@ chrome.runtime.onConnect.addListener(port => {
       run = new Run(job, post, () => closed);
       post({type: 'started'});
       await readers[job.source](run);
+      // The user signed in on another tab, so bring them back to the ZHN page.
+      if (run.asked) await run.show(port.sender.tab.id);
     } catch (error) {
       if (!(error instanceof Stopped)) post({type: 'error', message: error?.message || 'Không đọc được dữ liệu trên web.'});
     } finally {

@@ -11,7 +11,7 @@ import {pmlColumns, retailColumns} from '../dist/sources.mjs';
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const pad = (value, size = 2) => String(value).padStart(size, '0');
 const people = ['An', 'Bình', 'Chi', 'Dũng', 'Hà', 'Lan', 'Minh', 'Nga', 'Phúc', 'Trang'];
-export const companies = {'0101000001': 'Công ty TNHH Giáo Dục A', '0101000002-001': 'Chi nhánh Thanh Hóa'};
+export const companies = {'0101000001': 'Công ty TNHH Giáo Dục A', '0101000002-001': 'Tổ chức Giáo dục và Đào tạo Apollo Việt Nam tại tỉnh Thanh Hóa'};
 export const branches = [
   {center: 'HN5.NVL', prefix: 'NVL', series: 'C26TVL', l07: 'HN0005.NVL', account: '131NVL01', seller: '0101000001', business: 'AHN'},
   {center: 'HN7.VQ', prefix: 'VQN', series: 'C26TVQ', l07: 'HN0007.VQN', account: '131VQN01', seller: '0101000001', business: 'AHN'},
@@ -27,8 +27,8 @@ export function dataset(perCenter = 24) {
       const day = 1 + (index * 28 / perCenter | 0), number = index, amount = 1000000 * (at + 2) + index * 1000;
       const student = people[index % 10] + ' ' + branch.prefix + ' ' + index;
       const method = ['Cash', 'Payoo POS', 'Bank Transfer'][index % 3];
-      const kind = ['Tuition Cash ', 'Tuition by Card ', 'Tuition by Transfer '][index % 3];
       const retail = index % 8 === 0;
+      const kind = ['Tuition Cash ', 'Tuition by Card ', 'Tuition by Bank Transfer '][retail ? 0 : index % 3];
       if (retail) {
         sales.push({branch, day, number, amount: amount / 2, student, method: 'Tiền mặt'}, {branch, day, number, amount: amount / 2, student, method: 'Tiền mặt'});
       } else payments.push({branch, day, number, amount, student, method, bank: method === 'Payoo POS' ? 'Payoo POS' : ''});
