@@ -3,7 +3,7 @@ import {clean, periodInfo, serialOf} from './domain.mjs';
 import {hdColumns} from './sources.mjs';
 
 export const hubChannel = 'zhn-hub/v2';
-export const hubVersion = '2.3.0';
+export const hubVersion = '2.3.1';
 export const hubMatch = 'https://hub24.apollo.vn/*';
 export const hubOrigin = 'https://hub24.apollo.vn:7777';
 export const retailOrigin = 'https://hub24.apollo.vn:3333';
@@ -74,8 +74,11 @@ export const sunUrl = (range, region) => hubOrigin + sunPath + '?' + new URLSear
 
 // `key` is how the invoice tool names a search for every sold invoice of the period. Cash-register
 // invoices cost a captcha for every page, so they are searched only when a center issues them.
-export function taxScope(job) {
-  const [from, to] = [job.from, job.to].map(value => value.split('-').reverse().join('/'));
+// A month that is still running is searched up to today.
+export function taxScope(job, today = todaySerial()) {
+  const info = periodInfo(job.period);
+  if (today < info.start) throw Error('Kỳ ' + info.label + ' chưa bắt đầu nên chưa có hóa đơn.');
+  const [from, to] = [info.start, Math.min(info.end - 1, today)].map(serial => iso(serial).split('-').reverse().join('/'));
   return {from, to, key: ['ban', from, to, job.register ? 'dt,mtt' : 'dt', '', ''].join('|')};
 }
 

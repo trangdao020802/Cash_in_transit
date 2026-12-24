@@ -365,6 +365,27 @@ test('hóa đơn bán ra chỉ tra một lượt khi đã đủ số, thiếu th
   await page.close();
 });
 
+test('hóa đơn của tháng đang chạy chỉ tra đến hôm nay', {skip, timeout: 60000}, async () => {
+  const page = await openSite(), portal = context.pages().find(tab => tab.url().includes('hoadondientu')) ?? await context.newPage();
+  await portal.goto('https://hoadondientu.gdt.gov.vn/');
+  if (!await portal.locator('#out').count()) {
+    await portal.fill('#account', '0101000001');
+    await portal.click('#in');
+    await portal.locator('#out').waitFor();
+  }
+  const now = new Date(), two = value => String(value).padStart(2, '0'), month = two(now.getMonth() + 1), year = now.getFullYear();
+  const today = two(now.getDate()) + '/' + month + '/' + year, ending = new Date(year, now.getMonth() + 1, 0).getDate() === now.getDate();
+  web.requests.length = 0;
+  const running = pull(page, {source: 'hd', period: year + '-' + month});
+  await hurry(portal);
+  const result = await running;
+  assert.equal(result.type, 'done', result.message);
+  const ends = web.requests.map(url => /sold\?.*tdlap=le=([\d/]+)/.exec(decodeURIComponent(url))?.[1]).filter(Boolean).map(text => text.split('/').reverse().join());
+  assert.equal(ends.sort().at(-1), today.split('/').reverse().join());
+  assert.deepEqual(result.notes, ending ? [] : ['Tháng chưa kết thúc: hóa đơn mới lấy đến hết ngày ' + today + '. Lấy lại khi hết tháng.']);
+  await page.close();
+});
+
 test('file ZIP tự tải bằng công cụ nạp được như lấy từ web', {skip, timeout: 60000}, async () => {
   const portal = await context.newPage();
   await portal.goto('https://hoadondientu.gdt.gov.vn/');

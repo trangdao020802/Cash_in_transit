@@ -512,7 +512,8 @@ async function readInvoices(run) {
         throw Error('Tài khoản trang thuế đã đổi trong lúc quét. Bấm lấy lại.');
       }
       await act(closeInvoiceTool);
-      deliver(run, [...taxColumns], invoices.map(taxRow), {accounts: [...sellers]});
+      const notes = scope.to === job.to.split('-').reverse().join('/') ? [] : ['Tháng chưa kết thúc: hóa đơn mới lấy đến hết ngày ' + scope.to + '. Lấy lại khi hết tháng.'];
+      deliver(run, [...taxColumns], invoices.map(taxRow), {accounts: [...sellers], notes});
       return;
     }
     throw Error('Trang thuế tải lại nhiều lần nên công cụ chưa chạy xong. Bấm lấy lại.');
