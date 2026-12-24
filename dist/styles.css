@@ -1,6 +1,10 @@
+/* Aptos Narrow is a Microsoft font: it is read from the user's computer, never shipped with the site.
+   Some systems list it only under its full or PostScript name. */
+@font-face { font-family: "Aptos Narrow Installed"; font-weight: 100 599; src: local("Aptos Narrow"), local("Aptos Narrow Regular"), local("AptosNarrow"), local("Aptos-Narrow"); }
+@font-face { font-family: "Aptos Narrow Installed"; font-weight: 600 900; src: local("Aptos Narrow Bold"), local("AptosNarrow-Bold"), local("Aptos-Narrow-Bold"); }
 :root {
   color-scheme: light;
-  font-family: "Aptos Narrow", "Arial Narrow", "DejaVu Sans Condensed", "Roboto Condensed", sans-serif;
+  font-family: "Aptos Narrow", "Aptos Narrow Installed", "Arial Narrow", "Roboto Condensed", "DejaVu Sans Condensed", sans-serif;
   color: #3c2030;
   background: #e9dcc9;
   --ink: #3c2030;

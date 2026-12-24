@@ -26,6 +26,7 @@ function zipEntries(bytes) {
     at += 46 + nameSize + extraSize + commentSize;
   }
   return {
+    names: [...entries.keys()],
     has: name => entries.has(name),
     stream(name) {
       const entry = entries.get(name);
@@ -204,8 +205,17 @@ export async function readSheets(file, progress = () => {}) {
     const content = wide ? new TextDecoder(bytes[0] === 0xff ? 'utf-16le' : 'utf-16be').decode(bytes) : decoder.decode(bytes);
     return readCsv(content, file.name);
   }
-  if (!['xlsx', 'xlsm'].includes(extension)) throw Error('Chọn tệp .xlsx, .xlsm, .csv hoặc .tsv.');
-  const zip = zipEntries(bytes);
+  if (!['xlsx', 'xlsm', 'zip'].includes(extension)) throw Error('Chọn tệp .xlsx, .xlsm, .csv hoặc .tsv.');
+  let zip = zipEntries(bytes);
+  if (extension === 'zip') {
+    // The invoice tool packs its list next to the XML files, and names what it could not fetch.
+    if (/_mot-phan\.zip$/i.test(file.name) || zip.has('HD-chua-tai-duoc.txt')) {
+      throw Error('File ZIP này chưa đủ hóa đơn: công cụ dừng giữa chừng hoặc có hóa đơn chưa tải được. Chạy lại công cụ cho đủ rồi nạp lại.');
+    }
+    const list = zip.names.find(name => /^[^/]+\.xlsx$/i.test(name));
+    if (!list) throw Error('File ZIP không có bảng kê Excel. Trên công cụ tải hóa đơn, tick "Bảng kê Excel" rồi tải lại.');
+    zip = zipEntries(new Uint8Array(await new Response(zip.stream(list)).arrayBuffer()));
+  }
   if (!zip.has('xl/workbook.xml')) throw Error('Tệp này không phải workbook Excel.');
   return readXlsx(zip, progress);
 }

@@ -10,6 +10,7 @@ files = [
     sources / "background.js",
     sources / "pages.js",
     sources / "zhn-bridge.js",
+    sources / "tai-hd-hang-loat.js",
     project / "dist" / "centers.mjs",
     project / "dist" / "domain.mjs",
     project / "dist" / "hub-protocol.mjs",

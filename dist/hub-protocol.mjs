@@ -3,7 +3,7 @@ import {clean, periodInfo, serialOf} from './domain.mjs';
 import {hdColumns} from './sources.mjs';
 
 export const hubChannel = 'zhn-hub/v2';
-export const hubVersion = '2.0.0';
+export const hubVersion = '2.1.0';
 export const hubMatch = 'https://hub24.apollo.vn/*';
 export const hubOrigin = 'https://hub24.apollo.vn:7777';
 export const retailOrigin = 'https://hub24.apollo.vn:3333';
@@ -18,8 +18,6 @@ export const lateDays = 5;
 export const maxRows = 20000;
 
 export const taxOrigin = 'https://hoadondientu.gdt.gov.vn';
-export const taxPageSize = 50;
-export const taxServices = Object.freeze(['query', 'sco-query']);
 
 const iso = serial => new Date((serial - 25569) * 86400000).toISOString().slice(0, 10);
 
@@ -57,9 +55,10 @@ export const sunParams = (range, region, page) => ({fromDate: range.from, toDate
   p: page, ps: sunPageSize, reconciledFromDate: range.from, reconciledToDate: range.to});
 export const sunUrl = (range, region) => hubOrigin + sunPath + '?' + new URLSearchParams(sunParams(range, region, 1));
 
-export function taxSearch(job) {
-  const [year, month, last] = job.to.split('-');
-  return 'tdlap=ge=01/' + month + '/' + year + 'T00:00:00;tdlap=le=' + last + '/' + month + '/' + year + 'T23:59:59';
+// `key` is how the invoice tool names a search for every sold invoice of the period.
+export function taxScope(job) {
+  const [from, to] = [job.from, job.to].map(value => value.split('-').reverse().join('/'));
+  return {from, to, key: ['ban', from, to, 'dt,mtt', '', ''].join('|')};
 }
 
 const invoiceStates = {1: 'Hóa đơn gốc', 2: 'Hóa đơn thay thế', 3: 'Hóa đơn điều chỉnh', 4: 'Bị thay thế', 5: 'Bị điều chỉnh', 6: 'Đã hủy'};

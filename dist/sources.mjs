@@ -26,9 +26,9 @@ const layouts = {
     [index, name === 'Created by' ? 'created by|create by' : words(name), [1, 2, 8, 10].includes(index)])},
   hd: {label: 'Hóa đơn bán ra', columns: hdColumns, scan: 300, fields: [
     [2, 'ky hieu|ky hieu hoa don'], [3, 'so hoa don|so hd|e invoice'], [4, 'trang thai hd|trang thai hoa don|trang thai'],
-    [5, 'ngay hoa don|ngay hd'], [15, 'tong tien hoa don|tong tien'], [6, 'ngay phat hanh', true],
+    [5, 'ngay hoa don|ngay hd|ngay lap'], [15, 'tong tien hoa don|tong tien|tong thanh toan'], [6, 'ngay phat hanh', true],
     [10, 'ten khach hang ten don vi|ten khach hang|ten don vi', true], [11, 'ten nguoi mua hang|ten nguoi mua', true],
-    [9, 'ten cong ty', true]
+    [9, 'ten cong ty|ten nguoi ban', true]
   ]},
   gl: {label: 'RUN112', columns: ['Transaction Reference', 'Transaction Date', 'Account Code', 'Description', 'Base Amount',
     'Debit/Credit', 'L07', 'L08'], scan: 30, fields: [
@@ -78,6 +78,8 @@ function findTable(kind, rows) {
 const sameKind = {pml: 'pml', retail: 'retail', hd: 'hd', ctb: 'ctb', run112: 'gl'};
 
 export function locateSource(kind, sheets) {
+  // The invoice tool lists purchases on a sheet of the same layout.
+  if (kind === 'hd') sheets = sheets.filter(sheet => !words(sheet.name).includes('mua vao'));
   const named = sheets.filter(sheet => sameKind[words(sheet.name)] === kind);
   let hint = null;
   for (const sheet of named.length ? named : sheets) {
@@ -121,6 +123,9 @@ class Issues {
 function dateIssue(serial, info) {
   return serial ? 'ngày ' + dateText(serial) + ' nằm ngoài kỳ ' + info.label : 'ngày trống hoặc không hợp lệ';
 }
+
+// The invoice tool's names for the states the tax portal reports.
+const toolStates = {'hoa don moi': 'Hóa đơn gốc', 'da bi thay the': 'Bị thay thế', 'da bi dieu chinh': 'Bị điều chỉnh', 'da bi huy': 'Đã hủy'};
 
 const builders = {
   pml(lines, info, issues) {
@@ -169,7 +174,7 @@ const builders = {
       cells[6] = parseDate(cells[6], order);
       cells[15] = total;
       return {no, raw: cells, form: clean(cells[1]).split('/')[0], series: upper(cells[2]), number: invoiceNumber(cells[3]),
-        status: clean(cells[4]), date, company: clean(cells[9]), customer: clean(cells[10]), buyer: clean(cells[11]), total};
+        status: toolStates[words(cells[4])] ?? clean(cells[4]), date, company: clean(cells[9]), customer: clean(cells[10]), buyer: clean(cells[11]), total};
     });
   },
   gl(lines, info, issues, map, meta) {
@@ -202,6 +207,10 @@ export function readSource(kind, sheets, period, name) {
   if (!sheet) {
     const detail = hint?.missing?.length ? ' Sheet ' + hint.sheet + ', dòng ' + hint.no + ' thiếu cột ' + hint.missing.join(', ') + '.' : '';
     throw Error('Không tìm thấy bảng ' + layout.label + '.' + detail);
+  }
+  if (kind === 'hd') {
+    const type = sheet.rows[index].cells.findIndex(head => words(head) === 'loai');
+    if (type >= 0 && sheet.rows.some(row => words(row.cells[type]) === 'mua vao')) throw Error('File này là hóa đơn mua vào. Trên công cụ tải hóa đơn, chọn Bán ra rồi tải lại.');
   }
   const lines = sheet.rows.slice(index + 1).map(({no, cells}) => ({no, cells: map.map(column => column < 0 ? '' : cells[column] ?? '')}));
   const issues = new Issues(layout.label, sheet.name);

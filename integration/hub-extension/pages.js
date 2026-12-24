@@ -1,61 +1,85 @@
 // Chrome serializes each function below and runs it inside a report tab, so
 // every function must stand alone: no imports and no shared helpers.
 
-export function readFilters(codes) {
+// Works the report's own filter form as a user would: Region, Center, page size, Search.
+// The Hub does not fill Region from the address, so the address alone is not enough.
+// spec: {path, region, codes, trust, press}
+export function setScope(spec) {
   const visible = element => element.getClientRects().length > 0;
   if (/\/(?:login|signin|sign-in)(?:\/|$)/i.test(location.pathname) ||
       [...document.querySelectorAll('input[type="password"]')].some(visible)) return {login: true};
-  const names = {nationwide: 'nationwide', 'nation wide': 'nationwide', 'toan quoc': 'nationwide', north: 'north', 'mien bac': 'north', south: 'south', 'mien nam': 'south'};
-  const wanted = new Map(codes.map(code => [code.toUpperCase(), code]));
-  const regions = {}, centers = {};
+  if (location.pathname.toLowerCase().replace(/\/$/, '') !== spec.path.toLowerCase()) return {waiting: 'path'};
+  if (document.readyState === 'loading') return {waiting: 'loading'};
   const plain = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  const identity = value => String(value ?? '').replace(/^(?:number|string):/, '').trim();
-  const note = (text, value) => {
-    const id = identity(value);
-    if (!/^[\w-]{1,40}$/.test(id)) return;
-    const region = names[plain(text).replace(/^(?:region|vung) /, '')];
-    if (region && !Object.hasOwn(regions, region)) regions[region] = id;
-    for (const part of String(text ?? '').toUpperCase().split(/[\s,;|()\[\]:–]+|\s-\s/)) {
-      const code = wanted.get(part);
-      if (code && !Object.hasOwn(centers, code)) centers[code] = id;
+  const names = {nationwide: ['nationwide', 'nation wide', 'toan quoc'], north: ['north', 'mien bac'], south: ['south', 'mien nam']};
+  const is = (option, region) => names[region].includes(plain(option.textContent));
+  const lists = [...document.querySelectorAll('select')];
+  const boxes = lists.filter(list => ['north', 'south'].every(region => [...list.options].some(option => is(option, region))));
+  const box = boxes.find(list => plain(list.parentElement?.textContent).startsWith('region')) ?? boxes[0];
+  if (!box) return {waiting: 'region'};
+  const chosen = () => Object.keys(names).find(region => [...box.selectedOptions].some(option => is(option, region))) ?? '';
+  const ids = {};
+  for (const option of box.options) {
+    const region = Object.keys(names).find(name => is(option, name)), id = option.value.replace(/^(?:number|string):/, '').trim();
+    if (region && /^\d+$/.test(id)) ids[region] = id;
+  }
+
+  const choose = (list, wanted) => {
+    for (const option of list.options) option.selected = wanted.has(option);
+    list.dispatchEvent(new Event('input', {bubbles: true}));
+    list.dispatchEvent(new Event('change', {bubbles: true}));
+    // Redraw the dropdown plugins that keep their own copy of the choice.
+    for (const plugin of ['multiselect', 'selectpicker']) {
+      try { if (window.jQuery?.(list).data(plugin)) window.jQuery(list)[plugin]('refresh'); } catch {}
     }
   };
-  for (const option of document.querySelectorAll('option')) note(option.textContent, option.value);
-  for (const input of document.querySelectorAll('input[type="checkbox"], input[type="radio"]')) {
-    if (input.value && input.value !== 'on') note((input.labels?.[0] ?? input.closest('label, li, tr') ?? input.parentElement)?.textContent, input.value);
+  // The box can look right while the page's own value is still empty, so it is set once per page load.
+  const target = [...box.options].find(option => is(option, spec.region));
+  if (!target) return {waiting: 'region', ids};
+  if (chosen() !== spec.region || (!spec.trust && window.zhnRegion !== spec.region)) {
+    window.zhnRegion = spec.region;
+    choose(box, new Set([target]));
+    return {acted: 'region', ids};
   }
-  for (const item of document.querySelectorAll('[data-value], [data-id], [data-original-index] a')) {
-    note(item.textContent, item.getAttribute('data-value') ?? item.getAttribute('data-id'));
-  }
-  // The page model still lists its choices when the dropdown is not rendered.
-  const angular = window.angular;
-  if (angular?.element && (Object.keys(centers).length < codes.length || !Object.keys(regions).length)) {
-    const seen = new Set();
-    const scan = (value, depth) => {
-      if (!value || typeof value !== 'object' || seen.has(value) || seen.size > 4000) return;
-      seen.add(value);
-      if (Array.isArray(value)) {
-        if (value.length > 600) return;
-        for (const item of value) {
-          if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-          const keys = Object.keys(item).slice(0, 40);
-          const key = ['id', 'centerid', 'regionid', 'value', 'key'].map(name => keys.find(entry => entry.toLowerCase() === name)).find(Boolean);
-          if (key) for (const entry of keys) if (entry !== key && typeof item[entry] === 'string') note(item[entry], item[key]);
-        }
-        return;
-      }
-      if (depth > 2) return;
-      for (const key of Object.keys(value).slice(0, 200)) if (!key.startsWith('$')) scan(value[key], depth + 1);
-    };
-    for (const element of [...document.querySelectorAll('[ng-controller], [ng-app], .ng-scope')].slice(0, 200)) {
-      try { scan(angular.element(element).scope(), 0); } catch {}
+
+  let absent = [];
+  if (spec.codes?.length) {
+    const wanted = new Set(spec.codes.map(code => code.toUpperCase()));
+    const codeOf = option => option.textContent.toUpperCase().split(/[\s,;|()\[\]:–]+/).find(part => wanted.has(part));
+    const [list] = lists.filter(item => item !== box && item.multiple).map(item => ({item, options: [...item.options].filter(codeOf)}))
+      .filter(({options}) => options.length).sort((a, b) => b.options.length - a.options.length);
+    if (!list) return {waiting: 'centers', ids};
+    const current = [...list.item.selectedOptions];
+    if (current.length !== list.options.length || current.some(option => !list.options.includes(option))) {
+      choose(list.item, new Set(list.options));
+      return {acted: 'centers', ids};
     }
+    const found = new Set(list.options.map(codeOf));
+    absent = spec.codes.filter(code => !found.has(code.toUpperCase()));
   }
-  return {ready: document.readyState === 'complete', regions, centers};
+  const sizes = lists.map(item => ({item, options: [...item.options].filter(option => /^\d+$/.test(option.textContent.trim()))}))
+    .find(({item, options}) => options.length > 1 && options.length >= item.options.length - 1);
+  const largest = sizes?.options.reduce((best, option) => Number(option.textContent) > Number(best.textContent) ? option : best);
+  if (largest && !largest.selected) {
+    choose(sizes.item, new Set([largest]));
+    return {acted: 'size', ids};
+  }
+  const buttons = [...document.querySelectorAll('button, a, input[type="submit"], input[type="button"]')].filter(element => visible(element) &&
+    ['search', 'search search', 'tim kiem', 'tim', 'xem', 'xem bao cao'].includes(plain(element.textContent || element.value)));
+  const search = buttons.find(element => box.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING);
+  if (!search || search.disabled) return {waiting: 'search', ids};
+  if (spec.press) {
+    window.zhnPressed = true;
+    setTimeout(() => search.click(), 0);
+    return {pressed: true};
+  }
+  return {ready: true, absent, ids};
 }
 
-// spec: {path, query, loose, anchor, single, rows, next}. Column names in anchor
-// and single are lower-case letters and digits only.
+export const stillPressed = () => window.zhnPressed === true;
+
+// spec: {path, query, loose, anyPage, anchor, keys, columns, single, rows, next}. Column names
+// are lower-case letters and digits only; `keys` are the columns every data row fills.
 export function readTable(spec) {
   const visible = element => element.getAttribute('aria-hidden') !== 'true' && element.getClientRects().length > 0;
   if (/\/(?:login|signin|sign-in)(?:\/|$)/i.test(location.pathname) ||
@@ -64,9 +88,15 @@ export function readTable(spec) {
   if (location.pathname.toLowerCase().replace(/\/$/, '') !== spec.path.toLowerCase()) return {waiting: 'path'};
   const query = new URLSearchParams(location.search);
   if (Object.entries(spec.query).some(([key, value]) => query.has(key) ? query.get(key) !== String(value) : !spec.loose && key !== 'p')) return {waiting: 'query'};
-  if (!Object.hasOwn(spec.query, 'p') && Number(query.get('p') || 1) !== 1) return {waiting: 'query'};
+  if (!spec.anyPage && !Object.hasOwn(spec.query, 'p') && Number(query.get('p') || 1) !== 1) return {waiting: 'query'};
   if (document.readyState === 'loading' || [...document.querySelectorAll(
     '[aria-busy="true"], .dataTables_processing, .ant-spin-spinning, .loading-overlay, .k-loading-mask')].some(visible)) return {waiting: 'loading'};
+
+  let busy = false;
+  try {
+    const service = window.angular?.element(document.querySelector('[ng-app]') ?? document.documentElement).injector()?.get('$http');
+    busy = service?.pendingRequests.length > 0 || window.jQuery?.active > 0;
+  } catch {}
 
   const plain = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().replace(/[^a-z0-9]/g, '');
   const text = cell => {
@@ -78,14 +108,9 @@ export function readTable(spec) {
     return source.textContent.replace(/[\s\u00a0]+/g, ' ').trim();
   };
   const ownRows = table => [...table.rows].filter(row => row.closest('table') === table);
-  const heading = rows => {
-    for (let index = 0; index < rows.length; index++) {
-      const labels = [...rows[index].cells].map(text);
-      const keys = labels.map(plain);
-      if (spec.anchor.every(name => keys.includes(name))) return {labels, end: index};
-    }
-    // Grouped headings: read each column's lowest label.
-    const head = rows.filter(row => row.parentElement.tagName === 'THEAD').slice(0, 6);
+  const summary = value => /^(?:grand |sub ?)?total\b|^(?:tổng|cộng)/i.test(value);
+  // A heading can take several rows: each column is named by its lowest label.
+  const flatten = head => {
     const grid = head.map(() => []);
     head.forEach((row, top) => {
       let column = 0;
@@ -97,9 +122,22 @@ export function readTable(spec) {
         column += cell.colSpan;
       }
     });
-    const labels = Array.from({length: Math.max(0, ...grid.map(row => row.length))}, (_, column) => grid.map(row => row[column]).filter(Boolean).at(-1) ?? '');
-    const keys = labels.map(plain);
-    return head.length > 1 && spec.anchor.every(name => keys.includes(name)) ? {labels, end: head.length - 1} : null;
+    const named = grid.filter(row => !summary(row.find(Boolean) ?? ''));
+    return Array.from({length: Math.max(0, ...grid.map(row => row.length))}, (_, column) => named.map(row => row[column]).filter(label => /\p{L}/u.test(label ?? '')).at(-1) ?? '');
+  };
+  const heading = rows => {
+    const matches = labels => { const keys = labels.map(plain); return spec.anchor.every(name => keys.includes(name)); };
+    const last = rows.findLastIndex(row => row.parentElement.tagName === 'THEAD');
+    if (last >= 0) {
+      const labels = flatten(rows.slice(0, last + 1).slice(-8));
+      if (matches(labels)) return {labels, end: last};
+    }
+    for (let index = 0; index < rows.length; index++) {
+      if (!matches([...rows[index].cells].map(text))) continue;
+      const end = Math.min(rows.length, index + Math.max(...[...rows[index].cells].map(cell => cell.rowSpan))) - 1;
+      return {labels: flatten(rows.slice(index, end + 1)), end: Math.max(end, last)};
+    }
+    return null;
   };
   const tables = [...document.querySelectorAll('table')].filter(visible);
   const found = [];
@@ -117,19 +155,26 @@ export function readTable(spec) {
     found.push({headers: head.labels, body: body.filter(row => row.getAttribute('aria-hidden') !== 'true'), holder});
   });
   if (!found.length) return {waiting: 'table', tables: tables.length};
-  const {headers, body, holder} = found.filter(item => item.body.length).at(-1) ?? found.at(-1);
+  // The table with the most of the expected columns wins, then the last one on the page.
+  const score = item => (spec.columns ?? []).filter(name => item.headers.some(label => plain(label) === name)).length;
+  const filled = found.some(item => item.body.length) ? found.filter(item => item.body.length) : found;
+  const {headers, body, holder} = filled.reduce((best, item) => score(item) >= score(best) ? item : best);
 
   const rows = [];
   const spans = [];
   const single = new Set(spec.single ?? []);
+  const keys = spec.keys.map(name => headers.findIndex(label => plain(label) === name));
+  let empty = false;
   for (const [index, row] of body.entries()) {
     const cells = [...row.cells];
     const first = text(cells.find(cell => text(cell)) ?? row);
-    if (cells.length === 1 && cells[0].colSpan > 1 && !spans.some(span => span?.left)) {
-      if (/no (?:matching )?(?:data|records?|results?)|khong (?:co|tim thay)|trong/i.test(first.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))) continue;
+    if (cells.length === 1 && /no (?:matching )?(?:data|records?|results?)|khong (?:co|tim thay)|not found|^trong$/i.test(first.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))) {
+      empty = true;
+      continue;
     }
-    const values = [];
-    for (let column = 0, next = 0; column < headers.length; column++) {
+    const values = [], merged = new Set();
+    let next = 0;
+    for (let column = 0; column < headers.length; column++) {
       const span = spans[column];
       if (span?.left) {
         span.left--;
@@ -141,12 +186,18 @@ export function readTable(spec) {
       const value = text(cell);
       for (let extra = 0; extra < cell.colSpan; extra++) {
         if (cell.rowSpan > 1) spans[column + extra] = {left: cell.rowSpan - 1, value};
+        if (cell.colSpan > 1) merged.add(column + extra);
         values.push(extra ? '' : value);
       }
       column += cell.colSpan - 1;
     }
-    if (values.every(value => !value) || /^(?:grand |sub ?)?total\b|^tổng/i.test(first)) continue;
-    if (values.length !== headers.length || cells.some(cell => cell.colSpan > 1)) return {error: 'Bảng trên Hub có dòng ' + (index + 1) + ' lệch số cột.'};
+    // Group titles, totals and notices leave the key columns blank or merged.
+    const known = keys.filter(column => values[column] && !merged.has(column)).length;
+    if (!known || summary(first)) continue;
+    if (headers.slice(values.length).every(label => !label)) while (values.length < headers.length) values.push('');
+    if (values.length !== headers.length || cells.slice(next).some(text)) {
+      return {error: 'Bảng trên Hub có dòng ' + (index + 1) + ' lệch cột: tiêu đề ' + headers.length + ' cột, dòng có ' + cells.length + ' ô. Chụp bảng này gửi lại để chỉnh, hoặc nạp file xuất từ Hub.'};
+    }
     rows.push(values);
   }
 
@@ -188,7 +239,7 @@ export function readTable(spec) {
     return {clicked: true};
   }
   return {
-    headers, count: rows.length, start: count?.start, end: count?.end, total: count?.total ?? null, more: Boolean(next), pager: controls.length > 0,
+    headers, count: rows.length, busy, empty: empty || count?.total === 0, start: count?.start, end: count?.end, total: count?.total ?? null, more: Boolean(next), pager: controls.length > 0,
     mark: JSON.stringify([rows.length, rows[0], rows.at(-1), count?.start, count?.total]), rows: spec.rows ? rows : undefined
   };
 }
@@ -241,20 +292,41 @@ export function readTaxSession() {
   }
 }
 
-export async function readTaxPage(service, search, size, state) {
-  const token = /(?:^|;\s*)jwt=([^;]+)/.exec(document.cookie)?.[1];
-  if (!token) return {login: true};
-  const url = '/api/' + service + '/invoices/sold?sort=tdlap:desc&size=' + size + (state ? '&state=' + encodeURIComponent(state) : '') + '&search=' + search;
-  try {
-    const response = await fetch(url, {headers: {Authorization: 'Bearer ' + decodeURIComponent(token), 'Accept-Language': 'vi'}, signal: AbortSignal.timeout(60000)});
-    if (response.status === 401) return {login: true};
-    if (response.status === 429) return {limited: true};
-    if (!response.ok) return {error: 'Cổng thuế báo lỗi ' + response.status + '. Thử lại sau ít phút.'};
-    const data = await response.json();
-    if (!Array.isArray(data?.datas) || !Number.isSafeInteger(data.total)) return {error: 'Cổng thuế trả danh sách hóa đơn sai định dạng.'};
-    const fields = ['khmshdon', 'khhdon', 'shdon', 'tthai', 'tdlap', 'nky', 'ttxly', 'mhdon', 'nbten', 'nbmst', 'nmten', 'nmtnmua', 'nmmst', 'tgtcthue', 'tgtthue', 'tgtttbso'];
-    return {total: data.total, state: data.state ?? null, rows: data.datas.map(row => Object.fromEntries(fields.map(key => [key, row[key] ?? null])))};
-  } catch {
-    return {error: 'Cổng thuế trả chậm hoặc mất kết nối. Thử lại sau ít phút.'};
-  }
+// The next functions work the "Tải HĐ hàng loạt" tool on the tax portal. The tool
+// keeps its panel in #qtt-hd-host and its results on window.__qttHD.
+export function closeInvoiceTool() {
+  const tool = window.__qttHD;
+  if (!tool) return;
+  tool.state.stop = true;
+  window.__qttConfirmClose = 1;
+  document.getElementById('qtt-hd-host')?.shadowRoot.getElementById('bx').click();
+  delete window.__qttConfirmClose;
+}
+
+export function prepareInvoiceTool(from, to) {
+  if (document.readyState !== 'complete') return null;
+  if (window.__qttHD?.state.busy) return {busy: true};
+  // The tool fills its form from these entries when it starts.
+  for (const [key, value] of Object.entries({dir: 'ban', tu: from, den: to})) localStorage.setItem('qtt-hd-' + key, value);
+  return {ready: true};
+}
+
+export function startInvoiceTool() {
+  const button = document.getElementById('qtt-hd-host')?.shadowRoot.getElementById('bfind');
+  button?.click();
+  return Boolean(button);
+}
+
+export function readInvoiceTool(key) {
+  const tool = window.__qttHD, panel = document.getElementById('qtt-hd-host')?.shadowRoot;
+  if (!tool || !panel) return document.readyState === 'complete' ? {gone: true} : null;
+  const open = id => { const element = panel.getElementById(id); return Boolean(element) && !element.hidden; };
+  const text = id => open(id) ? panel.getElementById(id).textContent.trim() : '';
+  const {state} = tool;
+  if (state.busy) return {busy: true, captcha: open('cap'), relogin: open('relog'), percent: open('scan') ? text('scanpct') : ''};
+  if (!state.dkKey) return {error: text('msg') || 'công cụ dừng mà không có kết quả.'};
+  if (state.dkKey !== key) return {changed: true};
+  if (text('rescanhint')) return {partial: true};
+  const fields = ['khmshdon', 'khhdon', 'shdon', 'tthai', 'tdlap', 'nky', 'ttxly', 'mhdon', 'nbten', 'nbmst', 'nmten', 'nmtnmua', 'nmmst', 'tgtcthue', 'tgtthue', 'tgtttbso'];
+  return {rows: state.rows.map(row => Object.fromEntries(fields.map(name => [name, row[name] ?? null])))};
 }

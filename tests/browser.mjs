@@ -19,3 +19,6 @@ export async function openBrowser(args, options = {}) {
     args: [...args, '--disable-extensions-except=' + extension, '--load-extension=' + extension]
   });
 }
+
+// The invoice tool waits five seconds between searches on the real portal; the stand-in needs no wait.
+export const hurry = portal => portal.waitForFunction(() => window.__qttHD && (window.__qttHD.state.traNghi = 20), null, {timeout: 20000});

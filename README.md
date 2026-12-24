@@ -5,7 +5,7 @@ Web đối soát Payment List, RT01 và hóa đơn bán ra với tiền về tr�
 ## Dùng hằng tháng
 
 1. **Nạp dữ liệu**: chọn kỳ, vùng và center, bấm **Lấy Payment List, RT01, CTB**.
-2. Lấy hóa đơn bán ra cho từng tài khoản. Đăng nhập và gõ captcha trên cổng thuế; web tự lấy tiếp sau khi đăng nhập xong.
+2. Lấy hóa đơn bán ra cho từng tài khoản. Đăng nhập và gõ captcha trên trang thuế; công cụ **Tải HĐ hàng loạt** tự mở, tự quét khoảng một phút rồi trả danh sách về web.
 3. Chọn file RUN112.
 4. **Ghép BR**: xử lý các dòng cần kiểm tra. **Bút toán 113**: nhập số JV rồi tải file.
 5. **Kết quả**: tải file từng center (ZIP) hoặc file cả kỳ.
@@ -19,18 +19,26 @@ Lần đầu cần chọn file `.xlsm` đang dùng ở trang **Nạp dữ liệu
 | Payment List | `hub24.apollo.vn:7777/report/paymentlist` |
 | RT01 | `hub24.apollo.vn:3333/retailreport/book-gift-pt-fee`, bảng số 2 |
 | CTB | `hub24.apollo.vn:7777/sunintergration/dailyinterface`, AHN và ATH, thêm 5 ngày đầu tháng sau |
-| Hóa đơn bán ra | `hoadondientu.gdt.gov.vn`, hai tài khoản |
+| Hóa đơn bán ra | Công cụ Tải HĐ hàng loạt trên `hoadondientu.gdt.gov.vn`, hai tài khoản; hoặc file ZIP tự tải bằng công cụ này |
 | RUN112 | File |
 
 ## Tiện ích
 
-Việc lấy dữ liệu từ web cần tiện ích **ZHN · Kết nối Hub** bản 2.0.0. Tải và cài theo hướng dẫn ở trang **Nạp dữ liệu**; ai đang dùng bản 1.x phải gỡ và cài lại. Tiện ích đọc trang bằng phiên đăng nhập sẵn có của trình duyệt, không lưu và không gửi mật khẩu.
+Việc lấy dữ liệu từ web cần tiện ích **ZHN · Kết nối Hub** bản 2.1.0. Tải và cài theo hướng dẫn ở trang **Nạp dữ liệu**; ai đang dùng bản cũ phải gỡ và cài lại. Tiện ích đọc trang bằng phiên đăng nhập sẵn có của trình duyệt, không lưu và không gửi mật khẩu.
+
+Payment List: tiện ích tự chọn Region, Center, cỡ trang rồi bấm Search, vì Hub không nhận Region từ địa chỉ. Nếu không chọn được, tab Hub được mở ra để người dùng chọn và bấm Search, phần còn lại tự chạy.
+
+`integration/hub-extension/tai-hd-hang-loat.js` là nguyên văn công cụ "Tải HĐ hàng loạt" 1.12.0 của [Quản trị tử tế](https://quantritute.com/tools/xu-ly-hoa-don/). Công cụ chỉ gọi trang thuế, nghỉ 5 giây giữa các lần tra và không tự đọc captcha.
 
 Sau khi sửa mã tiện ích hoặc `centers.mjs`, `domain.mjs`, `hub-protocol.mjs`, `sources.mjs` trong `dist/`, đóng gói lại:
 
 ```sh
 python3 integration/package-hub-extension.py
 ```
+
+## Font
+
+Web dùng Aptos Narrow có sẵn trên máy; font này của Microsoft nên không kèm theo web. Máy chưa có thì tải ở [Microsoft](https://www.microsoft.com/en-us/download/details.aspx?id=106087), cài các file Aptos-Narrow rồi mở lại Chrome.
 
 ## Mã nguồn
 

@@ -44,6 +44,16 @@ test('hóa đơn hai tài khoản được gộp, trùng mà lệch thì báo', 
   assert.throws(() => read('hd', shared), /Tên công ty/);
 });
 
+test('bảng kê của công cụ tải hóa đơn: nhận bán ra, từ chối mua vào', () => {
+  const heads = ['STT', 'Loại', 'Ngày lập', 'Mẫu số', 'Ký hiệu', 'Số HĐ', 'Tên người bán', 'Tên người mua', 'Tổng thanh toán', 'Trạng thái'];
+  const line = (type, state) => [1, type, '02/10/2026', '1', 'C26TVL', '12', 'Công ty A', 'An', 100, state];
+  const list = (name, ...rows) => [{name, rows: [heads, ...rows].map((cells, index) => ({no: index + 1, cells}))}];
+  const [row] = read('hd', list('Bảng kê hóa đơn', line('Bán ra', 'Đã bị hủy'), ['', 'TỔNG'])).rows;
+  assert.deepEqual([row.number, row.date, row.total, row.status, row.company, row.buyer], [12, day(2), 100, 'Đã hủy', 'Công ty A', 'An']);
+  assert.throws(() => read('hd', list('Bảng kê hóa đơn', line('Mua vào', 'Hóa đơn mới'))), /mua vào/);
+  assert.equal(read('hd', [...list('Bảng kê mua vào', line('Mua vào', 'Hóa đơn mới')), ...list('Bảng kê bán ra', line('Bán ra', 'Hóa đơn mới'))]).sheet, 'Bảng kê bán ra');
+});
+
 test('RUN112 chỉ giữ BR Nợ 112 học phí từ đầu kỳ', () => {
   const rows = [glRow('BRV1', day(3), 'Tuition by Card NVL', 100), glRow('BRV0', day(30, 9), 'Tuition by Card NVL', 100),
     glRow('JV1', day(3), 'Tuition by Card NVL', 100), glRow('BRV2', day(2, 11), 'Tuition Cash NVL', 50)];

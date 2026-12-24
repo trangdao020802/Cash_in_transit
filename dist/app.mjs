@@ -28,8 +28,8 @@ const slots = {
   pml: {name: 'Payment List', from: 'Hub · Payment List', job: 'pml'},
   retail: {name: 'RT01', from: 'Hub · Báo cáo Đơn hàng và Thanh toán (bảng số 2)', job: 'retail'},
   ctb: {name: 'CTB', from: 'Hub · Daily Interface, AHN và ATH', job: 'ctb'},
-  hd1: {name: 'Hóa đơn bán ra · tài khoản 1', from: 'Cổng hoadondientu.gdt.gov.vn', job: 'hd', other: 'hd2'},
-  hd2: {name: 'Hóa đơn bán ra · tài khoản 2', from: 'Cổng hoadondientu.gdt.gov.vn', job: 'hd', other: 'hd1'},
+  hd1: {name: 'Hóa đơn bán ra · tài khoản 1', from: 'Công cụ Tải HĐ hàng loạt trên trang thuế', job: 'hd', other: 'hd2'},
+  hd2: {name: 'Hóa đơn bán ra · tài khoản 2', from: 'Công cụ Tải HĐ hàng loạt trên trang thuế', job: 'hd', other: 'hd1'},
   gl: {name: 'RUN112', from: 'File sổ GL tài khoản 112'}
 };
 const paymentTabs = ['Card', 'Trans', 'Cash', 'BR chờ phân loại', '113 tháng trước'];
@@ -110,7 +110,8 @@ window.addEventListener('message', ({source, origin, data}) => {
   if (data.channel !== hubChannel || !job || data.id !== job.id) return;
   clearTimeout(job.timer);
   job.timer = setTimeout(() => job.finish(Error('Tiện ích không phản hồi. Tải lại trang rồi lấy lại.')), 150000);
-  if (data.type === 'rows') for (const row of data.rows) job.rows.push(row);
+  if (data.type === 'started') job.rows.length = 0;
+  else if (data.type === 'rows') for (const row of data.rows) job.rows.push(row);
   else if (data.type === 'error') job.finish(Error(data.message));
   else if (data.type === 'done') {
     job.finish(data.total === job.rows.length ? null : Error('Dữ liệu nhận về thiếu dòng. Bấm lấy lại.'), data);
@@ -206,7 +207,7 @@ function centerPicker() {
 
 function sourceRow(slot) {
   const {name, from, job} = slots[slot], meta = ui.view.slots[slot], active = hub.job?.slot === slot, error = hub.errors[slot];
-  const state = active ? pill('blue', hub.job.login ? 'Chờ đăng nhập' : 'Đang lấy') : error ? pill('red', 'Chưa lấy được') : meta ? pill('green', 'Đã nạp') : pill('neutral', 'Chưa có');
+  const state = active ? pill('blue', hub.job.login ? 'Chờ bạn thao tác' : 'Đang lấy') : error ? pill('red', 'Chưa lấy được') : meta ? pill('green', 'Đã nạp') : pill('neutral', 'Chưa có');
   const detail = active ? '<span class="source-progress"><span class="spinner"></span><span>' + esc(hub.job.text) + '</span></span>'
     : meta ? esc((meta.origin === 'web' ? 'Lấy từ web' : meta.name) + ' · ' + stamp(meta.at) +
       (meta.accounts?.length ? ' · MST ' + meta.accounts.join(', ') : '')) : esc(from);
@@ -431,7 +432,7 @@ const handlers = {
   'pull-all': () => pull(['pml', 'retail', 'ctb']),
   pull: ({slot}) => pull([slot]),
   stop: stopPull,
-  file({slot}) { ui.file = slot; fileInput.accept = sheetFile; fileInput.click(); },
+  file({slot}) { ui.file = slot; fileInput.accept = sheetFile + (slots[slot].job === 'hd' ? ',.zip' : ''); fileInput.click(); },
   workbook() { ui.file = 'workbook'; fileInput.accept = '.xlsm,.xlsx'; fileInput.click(); },
   async remove({slot}) {
     if (await confirmAction('Bỏ ' + slots[slot].name + '?', 'Dữ liệu này sẽ được gỡ khỏi kỳ ' + periodInfo(ui.view.period).label + '. Các lựa chọn ghép BR vẫn được giữ.', 'Bỏ dữ liệu')) {

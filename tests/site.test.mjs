@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {after, before, test} from 'node:test';
 import {readSheets} from '../dist/workbook.mjs';
 import {workbook} from '../dist/xlsx-export.mjs';
-import {available, openBrowser, site} from './browser.mjs';
+import {available, hurry, openBrowser, site} from './browser.mjs';
 import {day} from './fixtures.mjs';
 import {branches, mockWeb} from './mock-web.mjs';
 
@@ -58,11 +58,12 @@ test('chọn kỳ, vùng, center rồi lấy đủ nguồn và lập bút toán'
   for (const [slot, account] of [['hd1', '0101000001'], ['hd2', '0101000002-001']]) {
     await settled();
     await page.click('[data-action="pull"][data-slot="' + slot + '"]');
-    await page.waitForFunction(slot => document.querySelector('[data-slot="' + slot + '"] .pill').textContent === 'Chờ đăng nhập', slot, {timeout: 20000});
+    await page.waitForFunction(slot => document.querySelector('[data-slot="' + slot + '"] .pill').textContent === 'Chờ bạn thao tác', slot, {timeout: 20000});
     const portal = context.pages().find(tab => tab.url().includes('hoadondientu'));
     if (slot === 'hd2') await portal.click('#out');
     await portal.fill('#account', account);
     await portal.click('#in');
+    await hurry(portal);
     await page.waitForFunction(slot => document.querySelector('[data-slot="' + slot + '"] .pill').textContent === 'Đã nạp', slot, {timeout: 30000});
     await page.waitForFunction(() => document.visibilityState === 'visible');
   }

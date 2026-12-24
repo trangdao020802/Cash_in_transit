@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {hubJob, paymentUrl, retailUrl, sunRanges, taxRow, taxSearch} from '../dist/hub-protocol.mjs';
+import {hubJob, paymentUrl, retailUrl, sunRanges, taxRow, taxScope} from '../dist/hub-protocol.mjs';
 import {day} from './fixtures.mjs';
 
 const job = hubJob({source: 'pml', period: '2026-12', region: 'north', centers: ['HN2.TH', 'HN5.NVL']});
@@ -8,7 +8,7 @@ const job = hubJob({source: 'pml', period: '2026-12', region: 'north', centers: 
 test('địa chỉ báo cáo đúng kỳ, vùng và center', () => {
   assert.equal(retailUrl(job, '1'), 'https://hub24.apollo.vn:3333/retailreport/book-gift-pt-fee?regionId=1&fromDate=2026-12-01&toDate=2026-12-31&isFree=false');
   assert.equal(paymentUrl(job, '1', ['87', '66'], 200, 2), 'https://hub24.apollo.vn:7777/report/paymentlist?fromDate=2026-12-01&toDate=2026-12-31&region=1&centers=87_66&ps=200&p=2');
-  assert.equal(taxSearch(hubJob({source: 'hd', period: '2026-02'})), 'tdlap=ge=01/02/2026T00:00:00;tdlap=le=28/02/2026T23:59:59');
+  assert.deepEqual(taxScope(hubJob({source: 'hd', period: '2026-02'})), {from: '01/02/2026', to: '28/02/2026', key: 'ban|01/02/2026|28/02/2026|dt,mtt||'});
   assert.throws(() => hubJob({source: 'pml', period: '2026-12', region: 'north', centers: ['HCM1.DBP']}), /thuộc vùng North/);
   assert.throws(() => hubJob({source: 'gl', period: '2026-12'}), /không hợp lệ/);
 });

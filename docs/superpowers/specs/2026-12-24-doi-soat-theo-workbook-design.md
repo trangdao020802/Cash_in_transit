@@ -13,7 +13,7 @@ Web làm thay workbook: chọn vùng, center và tháng, lấy dữ liệu tại
 | Payment List | `hub24.apollo.vn:7777/report/PaymentList` | PML |
 | RT01, bảng số 2 | `hub24.apollo.vn:3333/retailreport/book-gift-pt-fee` | RETAIL |
 | CTB | `hub24.apollo.vn:7777/SunIntergration/dailyinterface` | CTB |
-| Hóa đơn bán ra, hai tài khoản | `hoadondientu.gdt.gov.vn` | HD |
+| Hóa đơn bán ra, hai tài khoản | Công cụ Tải HĐ hàng loạt chạy trên `hoadondientu.gdt.gov.vn` | HD |
 | RUN112 | file người dùng chọn | RUN112 |
 | Danh mục center | file workbook, một lần | Ký hiệu HĐ, TK 131, L07, Business |
 
@@ -23,7 +23,7 @@ Mỗi nguồn lấy tại web cũng nhận file xuất tương ứng, vì trang 
 
 - Vùng Nationwide, North, South; South là Nationwide trừ North. ID vùng và ID center đọc từ dropdown của Hub lúc chạy.
 - Lấy thiếu dòng, sai kỳ hoặc số tiền không hợp lệ thì dừng và nêu dòng lỗi. Dữ liệu đã nạp trước đó giữ nguyên.
-- Người dùng tự đăng nhập cổng thuế và tự gõ captcha. Tiện ích chỉ đọc danh sách hóa đơn trong tab đã đăng nhập, không lưu và không gửi mật khẩu hay mã phiên. Trình duyệt ghi nhớ mật khẩu.
+- Người dùng tự đăng nhập cổng thuế và tự gõ captcha. Tiện ích chạy công cụ Tải HĐ hàng loạt trong tab đã đăng nhập rồi đọc danh sách của công cụ, không lưu và không gửi mật khẩu hay mã phiên. Trình duyệt ghi nhớ mật khẩu.
 - Danh mục center nằm trong trình duyệt của người dùng, không nằm trong mã nguồn. L07, tiền tố chứng từ, ký hiệu và Business được bổ sung từ RT01, HD và CTB như macro; phần còn thiếu nhập trên web.
 - Chọn BR tay, tự chọn BR, phân loại BR và đánh dấu 113 được lưu theo kỳ.
 - Xuất hai file cho mỗi center trong một ZIP.
