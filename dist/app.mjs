@@ -34,7 +34,7 @@ const slots = {
 };
 const paymentTabs = ['Card', 'Trans', 'Cash', 'BR chờ phân loại', '113 tháng trước'];
 const paymentFilters = {
-  all: ['Tất cả', () => true], review: ['Cần xử lý', row => row.tone === 'orange'], choose: ['Có BR để chọn', row => row.choices && !row.ref],
+  all: ['Tất cả', () => true], review: ['Cần xử lý', row => row.tone === 'orange'], choose: ['Có BR để chọn', row => (row.choices && !row.ref) || (row.across && !(row.id && row.ref))],
   now: ['113 tháng này', row => row.now], matched: ['Đã khớp', row => row.tone === 'green']
 };
 
@@ -291,7 +291,8 @@ function paymentRows() {
   if (ui.sheet === paymentTabs[4]) return result.prior.filter(inScope);
   return result.payments.filter(row => row.sheet === ui.sheet && inScope(row) && paymentFilters[ui.filter][1](row));
 }
-const stateText = row => row.tone !== 'green' ? row.state : row.auto ? 'Cặp cùng tiền duy nhất' : row.state === 'Khớp thủ công' ? 'Bạn đã chọn' : 'Theo VN_DESC2 trên CTB';
+const stateText = row => row.tone !== 'green' ? row.state : row.auto ? 'Cặp cùng tiền duy nhất' : row.state === 'Khớp thủ công' ? 'Bạn đã chọn' + (row.receiptSheet ? ' · BR ở tab ' + row.receiptSheet : '') : 'Theo VN_DESC2 trên CTB';
+const choiceText = row => !row.id && row.across ? 'Chọn hóa đơn' : !row.ref && (row.choices || row.across) ? 'Chọn BR' : 'Mở';
 const toneOf = row => row.tone === 'green' ? pill('green', row.auto ? 'Tự ghép' : row.state === 'Khớp thủ công' ? 'Ghép tay' : 'Khớp') : row.tone === 'yellow' ? pill('amber', '113') : row.tone === 'orange' ? pill('red', row.id || row.amount ? 'Cần kiểm tra' : 'BR chưa ghép') : pill('neutral', 'Chưa có GL');
 
 function paymentTable() {
@@ -302,7 +303,7 @@ function paymentTable() {
   const body = prior ? part.map(row => '<tr><td>' + esc(row.center) + '</td><td>' + esc(row.ref) + '</td><td>' + dateText(row.date) + '</td><td class="money">' + money(row.amount) + '</td><td>' + esc(row.method) + '</td><td>' + esc(row.token) + '</td><td class="wide">' + esc(row.description) + '</td></tr>')
     : part.map(row => '<tr class="tone-' + (row.tone || 'none') + '"><td>' + esc(row.center) + '</td><td>' + (row.date ? dateText(row.date) : '') + '</td><td>' + invoiceText(row.invoice) + '</td><td class="wide">' + esc(row.student) + '<small>' + esc([row.koc, row.method, row.bank === 'None' ? '' : row.bank].filter(Boolean).join(' · ')) +
       '</small></td><td class="money">' + (row.amount === undefined ? '' : money(row.amount)) + '</td><td>' + esc(row.ref) + '<small>' + (row.refDate ? dateText(row.refDate) : '') + '</small></td><td class="money">' + (row.base === undefined ? '' : money(row.base)) + '</td><td class="wide">' + toneOf(row) +
-      '<small>' + esc(stateText(row)) + (row.choices && !row.ref ? ' · ' + row.choices + ' BR cùng tiền' : '') + '</small></td><td><button type="button" class="button ghost small" data-action="row" data-index="' + all.indexOf(row) + '">' + (row.choices && !row.ref ? 'Chọn BR' : 'Mở') + '</button></td></tr>');
+      '<small>' + esc(stateText(row)) + (row.choices && !row.ref ? ' · ' + row.choices + ' BR cùng tiền' : '') + '</small></td><td><button type="button" class="button ghost small" data-action="row" data-index="' + all.indexOf(row) + '">' + choiceText(row) + '</button></td></tr>');
   return (rows.length ? table(prior ? ['Center', 'BR', 'Ngày BR', 'Tiền GL', 'Sheet', 'VN_DESC2', 'Diễn giải'] : ['Center', 'Ngày HĐ', 'Số HĐ', 'Học viên', 'Tiền Hub', 'BR', 'Tiền GL', 'Trạng thái', ''], body, {className: 'payment-table', label: ui.sheet}) : '<div class="empty"><strong>Không có dòng phù hợp</strong>Đổi bộ lọc để xem dòng khác.</div>') +
     pager(rows.length, ui.page, size, 'page');
 }
@@ -311,12 +312,22 @@ function renderReceipts() {
   const {result, decisions} = ui.view;
   if (!result) return heading('Ghép BR') + emptyResult();
   const count = name => name === paymentTabs[4] ? result.prior.length : result.payments.filter(row => row.sheet === name).length;
-  return heading('Ghép BR', 'Mở một dòng để chọn BR, bỏ ghép hoặc đổi khoản 113.') + (result.ready ? '' : notes(['Nạp RUN112 và CTB để ghép tiền về.'])) +
+  return heading('Ghép BR', 'Mở một dòng để chọn BR, bỏ ghép hoặc đổi khoản 113. Hóa đơn và BR khác phương thức cũng ghép được khi cùng số hóa đơn.') + (result.ready ? '' : notes(['Nạp RUN112 và CTB để ghép tiền về.'])) +
     '<section class="panel">' + '<div class="tab-row">' + segments(paymentTabs.map(name => [name, name + ' · ' + number.format(count(name))]), ui.sheet, 'sheet') + '</div><div class="check-tools">' +
     '<label>Center<select data-input="center"><option value="">Tất cả</option>' + result.centers.map(({code}) => '<option' + (code === ui.center ? ' selected' : '') + '>' + esc(code) + '</option>').join('') + '</select></label>' +
     (ui.sheet === paymentTabs[4] ? '' : '<label>Trạng thái<select data-input="filter">' + Object.entries(paymentFilters).map(([key, [label]]) => '<option value="' + key + '"' + (key === ui.filter ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>') +
     '<input type="search" data-input="query" value="' + esc(ui.query) + '" placeholder="Số HĐ, học viên, BR, số tiền" aria-label="Tìm dòng">' +
     '<label title="Hóa đơn chưa có BR trong những ngày này được giữ lại để kiểm tra, chưa đưa vào 113">Nghi xuất bù đến ngày<input type="number" data-input="early" min="0" max="15" value="' + decisions.earlyDays + '"></label></div><div id="payment-list">' + paymentTable() + '</div></section>';
+}
+
+// The same invoice on two tabs: the Hub and the bank recorded different ways of paying.
+function acrossCard(row) {
+  if (!row.across) return '';
+  const pair = (id, br) => '<td>' + button('Ghép', 'pair', {tone: 'primary', data: {id, br}}) + '</td></tr>';
+  const lines = row.id ? row.across.map(item => '<tr><td>' + esc(item.ref) + '<small>RUN112 dòng ' + item.glRow + '</small></td><td>' + dateText(item.refDate) + '</td><td>' + esc(item.sheet) + '</td><td class="money">' + money(item.base) + '</td>' + pair(row.id, item.br))
+    : row.across.map(item => '<tr><td>' + invoiceText(item.invoice) + '<small>' + esc(item.student) + (item.ref ? ' · đang ghép ' + esc(item.ref) : '') + '</small></td><td>' + dateText(item.date) + '</td><td>' + esc(item.sheet) + '</td><td class="money">' + money(item.amount) + '</td>' + pair(item.id, row.br));
+  return '<div class="detail-card"><h3>Cùng hóa đơn, khác phương thức</h3><p>Ghép xong, dòng này nằm ở tab của hóa đơn và BR không còn là khoản chưa ghép.</p>' +
+    table([row.id ? 'BR' : 'Số HĐ', 'Ngày', 'Tab', row.id ? 'Tiền GL' : 'Tiền Hub', ''], lines, {label: 'Cùng hóa đơn, khác phương thức'}) + '</div>';
 }
 
 async function rowDetail(index) {
@@ -331,12 +342,12 @@ async function rowDetail(index) {
     if (row.marked) acts.push(button('Theo web tự tính', 'mark', {tone: 'ghost', data: {id: row.id, value: ''}}));
   }
   if (!row.id && row.br && row.from) acts.push(row.sheet === paymentTabs[3] ? button('Trả về ' + row.from, 'move', {data: {br: row.br, away: ''}}) : button('Chuyển sang BR chờ phân loại', 'move', {data: {br: row.br, away: '1'}}));
-  openDrawer(row.center + ' · ' + (invoiceText(row.invoice) || row.ref), '<div class="detail-title">' + toneOf(row) + '<p>' + esc(stateText(row)) + '</p></div>' + invoice + receipt + '<div id="choices"></div>' + (acts.length ? '<div class="button-row">' + acts.join('') + '</div>' : ''));
+  openDrawer(row.center + ' · ' + (invoiceText(row.invoice) || row.ref), '<div class="detail-title">' + toneOf(row) + '<p>' + esc(stateText(row)) + '</p></div>' + invoice + receipt + acrossCard(row) + '<div id="choices"></div>' + (acts.length ? '<div class="button-row">' + acts.join('') + '</div>' : ''));
   if (!row.id || (row.ref && row.state !== 'Khớp thủ công') || !ui.view.result.ready) return;
   try {
     const {value} = await ask('choices', {id: row.id});
     const box = $('#choices');
-    if (!box) return;
+    if (!box || (row.across && !value.choices.length)) return;
     box.innerHTML = '<div class="detail-card"><h3>' + (row.ref ? 'Đổi sang BR khác' : 'BR cùng số tiền') + '</h3>' + (value.choices.length ? (value.others ? '<p>Còn ' + value.others + ' hóa đơn khác cùng số tiền chưa ghép.</p>' : '') +
       table(['BR', 'Ngày', 'VN_DESC2', ''], value.choices.map(choice => '<tr><td>' + esc(choice.ref) + '<small>RUN112 dòng ' + choice.glRow + '</small></td><td>' + dateText(choice.refDate) + '</td><td>' + esc(choice.token || (choice.inCtb ? 'Không hợp lệ' : 'Không có trên CTB')) + '</td><td>' +
         button('Ghép', 'pair', {tone: 'primary', data: {id: row.id, br: choice.br}}) + '</td></tr>'), {label: 'BR có thể ghép'}) : '<p>Không có BR nào cùng center, phương thức và số tiền còn trống.</p>') + '</div>';

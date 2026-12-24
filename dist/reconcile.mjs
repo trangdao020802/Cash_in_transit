@@ -255,31 +255,33 @@ function centerPayments(center, report, books, info, options, output) {
   const found = new Map(trades.map(trade => [trade, findPosting(trade, trade.kind, center, books, info)]));
   const firstMatched = Math.min(...trades.filter(trade => trade.amount > 0 && found.get(trade).posting).map(trade => trade.invoice));
 
-  for (const sheet of sheets) {
-    const own = trades.filter(trade => trade.kind === sheet);
-    const current = ledger.filter(entry => entry.l07 === center.l07 && entry.method === sheet && entry.current && entry.prior <= 0);
-    const count = (items, key) => items.reduce((map, item) => map.set(key(item), (map.get(key(item)) ?? 0) + 1), new Map());
-    const id = trade => invoiceKey(sheet, center.l07 || center.code, trade);
-    const invoiceCounts = count(own, id), receiptCounts = count(current, entry => entry.id);
-    const byId = new Map(current.map(entry => [entry.id, entry]));
-    const chosen = new Map(), reserved = new Set();
-    for (const [key, times] of invoiceCounts) {
-      const entry = key && times === 1 ? byId.get(pairs.get(key)) : null;
-      if (entry && receiptCounts.get(entry.id) === 1) {
-        chosen.set(key, entry);
-        reserved.add(entry);
-      }
+  // A receipt picked by hand can sit on another tab, so picks are settled for all tabs at once.
+  const entries = ledger.filter(entry => entry.l07 === center.l07 && entry.current && entry.prior <= 0);
+  const count = (items, key) => items.reduce((map, item) => map.set(key(item), (map.get(key(item)) ?? 0) + 1), new Map());
+  const id = trade => invoiceKey(trade.kind, center.l07 || center.code, trade);
+  const invoiceCounts = count(trades, id), receiptCounts = count(entries, entry => entry.id);
+  const byId = new Map(entries.map(entry => [entry.id, entry]));
+  const chosen = new Map(), reserved = new Set();
+  for (const [key, times] of invoiceCounts) {
+    const entry = key && times === 1 ? byId.get(pairs.get(key)) : null;
+    if (entry && receiptCounts.get(entry.id) === 1) {
+      chosen.set(key, entry);
+      reserved.add(entry);
     }
-    const lines = own.map(trade => {
-      const key = id(trade);
-      const match = found.get(trade);
-      const hand = chosen.get(key);
-      const posting = hand ?? (reserved.has(match.posting) ? null : match.posting);
-      return {trade, key, hand: Boolean(hand), posting, tracked: match.tracked || Boolean(hand), future: match.future};
-    });
-    const claims = count(lines.filter(line => line.posting), line => line.posting);
-    const used = new Set([...claims].filter(([, times]) => times === 1).map(([entry]) => entry));
-    const pending = current.filter(entry => !used.has(entry));
+  }
+  const settled = trades.map(trade => {
+    const key = id(trade);
+    const match = found.get(trade);
+    const hand = chosen.get(key);
+    const posting = hand ?? (reserved.has(match.posting) ? null : match.posting);
+    return {trade, key, hand: Boolean(hand), posting, tracked: match.tracked || Boolean(hand), future: match.future};
+  });
+  const claims = count(settled.filter(line => line.posting), line => line.posting);
+  const used = new Set([...claims].filter(([, times]) => times === 1).map(([entry]) => entry));
+
+  for (const sheet of sheets) {
+    const lines = settled.filter(line => line.trade.kind === sheet);
+    const pending = entries.filter(entry => entry.method === sheet && !used.has(entry));
     const review = new Map();
     for (const entry of [...pending, ...lines.map(line => line.future).filter(Boolean)]) push(review, cents(entry.amount), entry);
 
@@ -294,6 +296,7 @@ function centerPayments(center, report, books, info, options, output) {
       const dayOfMonth = Number(dateDigits(day).slice(0, 2));
       if (used.has(posting)) {
         Object.assign(row, withReceipt(posting), {tone: 'green', state: hand ? states.manual : states.matched, auto: hand && auto.has(key)});
+        if (posting.method !== sheet) row.receiptSheet = posting.method;
       } else if (future) {
         row.state = 'BR về ' + dateText(future.date) + ' ' + future.ref;
         if (books.linked && trade.amount > 0) row.tone = 'yellow';
@@ -375,6 +378,31 @@ function pickSingles(rows, info, blocked) {
   return picks;
 }
 
+// A customer may pay another way than the Hub recorded, which puts the receipt on another tab.
+// VN_DESC2 then shows that both belong to one invoice. The user decides whether to pair them.
+function linkTabs(rows, info) {
+  const key = (l07, invoice, amount) => l07 + '|' + invoice + '|' + cents(amount);
+  const times = rows.reduce((map, row) => row.id ? map.set(row.id, (map.get(row.id) ?? 0) + 1) : map, new Map());
+  const invoices = new Map();
+  for (const row of rows) {
+    if (row.id && row.l07 && times.get(row.id) === 1 && info.has(row.date) && (!row.ref || row.state === states.manual)) {
+      push(invoices, key(row.l07, dateDigits(row.date) + invoiceText(row.invoice), row.amount), row);
+    }
+  }
+  for (const item of rows) {
+    const voucher = !item.id && item.single ? voucherOf(item.token) : null;
+    const same = voucher ? (invoices.get(key(item.l07, voucher.token.slice(3), item.base)) ?? []).filter(row => row.sheet !== item.sheet) : [];
+    for (const row of same) {
+      (row.across ??= []).push({sheet: item.sheet, br: item.br, ref: item.ref, refDate: item.refDate, base: item.base, glRow: item.glRow});
+      (item.across ??= []).push({sheet: row.sheet, id: row.id, invoice: row.invoice, date: row.date, student: row.student, amount: row.amount, ref: row.ref ?? ''});
+      if (!row.ref && row.tone === 'orange' && !row.marked) row.state = 'Cùng hóa đơn với ' + row.across.map(other => other.ref + ' ở sheet ' + other.sheet).join(', ');
+    }
+    if (same.length && item.sheet !== pendingSheet) {
+      item.state = item.ref + ' của GL = ' + item.token + ' của CTB, cùng hóa đơn với ' + same.map(row => invoiceText(row.invoice) + ' ở sheet ' + row.sheet).join(', ') + '.';
+    }
+  }
+}
+
 export const emptyDecisions = () => ({pairs: {}, moved: [], marks: {}, earlyDays: 3});
 
 export function reconcile({period, directory, sources, decisions = emptyDecisions()}) {
@@ -402,15 +430,17 @@ export function reconcile({period, directory, sources, decisions = emptyDecision
       auto.add(id);
     }
   }
-  const prior = [];
+  const prior = [], paired = new Set(payments.filter(row => row.id && row.br).map(row => row.br));
+  const repeats = books.ledger.reduce((map, entry) => map.set(entry.id, (map.get(entry.id) ?? 0) + 1), new Map());
   for (const entry of books.ledger) {
     if (!entry.current) continue;
     if (entry.prior > 0) prior.push({...entry, month: entry.prior});
-    else if (entry.method === pendingSheet) {
+    else if (entry.method === pendingSheet && !paired.has(entry.id)) {
       payments.push({sheet: pendingSheet, l07: entry.l07, center: entry.center, id: '', ...withReceipt(entry), now: 0, prior: 0, tone: 'orange',
-        state: 'RUN112 dòng ' + entry.no + ' · Chưa xác định Card/Cash/Trans từ diễn giải.'});
+        single: repeats.get(entry.id) === 1, state: 'RUN112 dòng ' + entry.no + ' · Chưa xác định Card/Cash/Trans từ diễn giải.'});
     }
   }
+  linkTabs(payments, info);
   prior.sort((a, b) => a.l07.localeCompare(b.l07) || a.date - b.date || a.ref.localeCompare(b.ref));
 
   const warnings = [];

@@ -54,6 +54,34 @@ test('tự chọn BR chỉ khi có đúng một cặp cùng tiền', () => {
   assert.equal(again.payments.find(row => row.invoice === 10).choices, 1);
 });
 
+test('cùng hóa đơn nhưng khác phương thức thì ghép tay được giữa hai tab', () => {
+  const input = {
+    pml: [card(717, day(14), 120), card(718, day(15), 120), card(719, day(16), 500), card(720, day(17), 900)],
+    gl: [glRow('BRV245', day(14), 'Tuition Trans NVL', 120), glRow('BRV300', day(15), 'Tuition Trans NVL', 120), glRow('BRV301', day(16), 'Tuition NVL', 500),
+      glRow('BRV302', day(17), 'Tuition Trans NVL', 901)],
+    ctb: [ctbRow('BRV245', token(717, 14)), ctbRow('BRV300', token(999, 14)), ctbRow('BRV301', token(719, 16)), ctbRow('BRV302', token(720, 17))]
+  };
+  const invoice = (result, number) => result.payments.find(row => row.id && row.invoice === number);
+  const lone = (result, ref) => result.payments.filter(row => !row.id && row.ref === ref);
+  const first = run(input), before = checkSummary(first)[0];
+  assert.deepEqual([717, 718, 719, 720].map(number => (invoice(first, number).across ?? []).map(item => [item.sheet, item.ref])),
+    [[['Trans', 'BRV245']], [], [[pendingSheet, 'BRV301']], []]);
+  assert.deepEqual([invoice(first, 717).ref, invoice(first, 717).state], [undefined, 'Cùng hóa đơn với BRV245 ở sheet Trans']);
+  assert.deepEqual(lone(first, 'BRV245')[0].across.map(item => [item.sheet, item.invoice, item.id]), [['Card', 717, invoice(first, 717).id]]);
+  assert.match(lone(first, 'BRV245')[0].state, /của CTB, cùng hóa đơn với 00000717 ở sheet Card/);
+
+  const pairs = Object.fromEntries([717, 719].map(number => [invoice(first, number).id, invoice(first, number).across[0].br]));
+  const done = run(input, {pairs}), after = checkSummary(done)[0], row = invoice(done, 717);
+  assert.deepEqual([row.sheet, row.ref, row.base, row.state, row.tone, row.receiptSheet, row.now], ['Card', 'BRV245', 120, states.manual, 'green', 'Trans', 0]);
+  assert.deepEqual([invoice(done, 719).ref, lone(done, 'BRV245').length, lone(done, 'BRV301').length], ['BRV301', 0, 0]);
+  assert.deepEqual([after.paid, after.received, after.ledgerGap, after.review], [before.paid, before.received, before.ledgerGap, before.review - 4]);
+  assert.deepEqual([centerTotals(done.reports[0]).card, centerTotals(done.reports[0]).trans], [1640, 0]);
+
+  const away = run(input, {moved: [lone(first, 'BRV245')[0].br]});
+  assert.deepEqual(invoice(away, 717).across.map(item => [item.sheet, item.ref]), [[pendingSheet, 'BRV245']]);
+  assert.equal(invoice(run(input, {pairs: {[row.id]: ''}}), 717).across.length, 1);
+});
+
 test('chuyển BR sang chờ phân loại và đánh dấu 113 bằng tay', () => {
   const input = {pml: [card(10, day(10), 1000), card(11, day(20), 3000)], gl: [glRow('BRV1', day(12), 'Tuition by Card NVL', 700), glRow('BRV2', day(12), 'Tuition by Card NVL', 1000)],
     ctb: [ctbRow('BRV2', token(10, 10))]};

@@ -147,6 +147,48 @@ test('chọn BR, bỏ ghép và giữ lựa chọn sau khi tải lại trang', {
   assert.deepEqual(errors, []);
 });
 
+test('hóa đơn ở Card và BR ở Trans thì ghép được từ cả hai phía', {skip, timeout: 60000}, async () => {
+  const bill = web.data.payments.find((row, index) => row.method === 'Payoo POS' && row.day > 7 && web.data.bank.some(([, , , text, amount]) => amount === row.amount && text.startsWith('Tuition')) &&
+    web.data.ledger.some(line => line.VN_DESC2.endsWith(String(row.day).padStart(2, '0') + '102026' + String(row.number).padStart(8, '0'))));
+  const ref = web.data.ledger.find(line => line.VN_DESC2 === bill.branch.prefix + String(bill.day).padStart(2, '0') + '102026' + String(bill.number).padStart(8, '0')).REFERENCE;
+  const rows = web.data.bank.map(([code, received, account, text, ...rest]) => [code, {v: day(received), format: 'date'}, account, code === ref ? 'Tuition Trans ' + bill.branch.prefix : text, ...rest]);
+  const gl = await workbook([{name: 'RUN112', rows: glTable(rows)}]), number = String(bill.number).padStart(8, '0');
+  await go('load');
+  const chooser = page.waitForEvent('filechooser');
+  await page.click('[data-action="file"][data-slot="gl"]');
+  await (await chooser).setFiles({name: 'RUN112.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from(gl)});
+  await settled();
+  await go('receipts');
+  const tab = name => page.click('.tab-row button:has-text("' + name + ' ·")');
+  const invoice = page.locator('.payment-table tbody tr', {hasText: number}).filter({has: page.locator('td:nth-child(1)', {hasText: bill.branch.center})});
+  const receipt = page.locator('.payment-table tbody tr').filter({has: page.locator('td:nth-child(6)', {hasText: ref})});
+  await page.selectOption('[data-input="center"]', bill.branch.center);
+  await page.fill('[data-input="query"]', number);
+  await tab('Card');
+  assert.match(await invoice.innerText(), new RegExp('Cùng hóa đơn với ' + ref + ' ở sheet Trans'));
+  await invoice.locator('button').click();
+  await page.click('#detail [data-action="pair"][data-br]:not([data-br=""])');
+  await settled();
+  assert.match(await invoice.innerText(), new RegExp(ref + '[^]*Ghép tay[^]*BR ở tab Trans'));
+  await page.fill('[data-input="query"]', ref);
+  await tab('Trans');
+  assert.equal(await receipt.count(), 0);
+  await page.reload();
+  await page.waitForSelector('.payment-table, .empty');
+  await tab('Card');
+  await invoice.locator('button').click();
+  await page.click('#detail [data-action="pair"][data-br=""]');
+  await settled();
+  await tab('Trans');
+  await receipt.locator('button').click();
+  await page.click('#detail [data-action="pair"]');
+  await settled();
+  assert.equal(await receipt.count(), 0);
+  await tab('Card');
+  assert.match(await invoice.innerText(), /Ghép tay/);
+  assert.deepEqual(errors, []);
+});
+
 test('file sai chỉ ra dòng lỗi và không thay dữ liệu đang có', {skip, timeout: 30000}, async () => {
   await go('load');
   const before = await page.locator('[data-slot="pml"] .source-count').innerText();
