@@ -6,7 +6,7 @@ Web đối soát Payment List, RT01 và hóa đơn bán ra với tiền về tr�
 
 1. **Nạp dữ liệu**: chọn kỳ, vùng và center, bấm **Lấy Payment List, RT01, CTB**.
 2. Lấy hóa đơn bán ra cho từng tài khoản. Đăng nhập và gõ captcha trên trang thuế; công cụ **Tải HĐ hàng loạt** tự mở, tự quét khoảng một phút rồi trả danh sách về web.
-3. Chọn file RUN112.
+3. Chọn file RUN112. Web đọc sheet `RUN112`: tiêu đề ở dòng 7, dữ liệu từ dòng 8.
 4. **Ghép BR**: xử lý các dòng cần kiểm tra. **Bút toán 113**: nhập số JV rồi tải file.
 5. **Kết quả**: tải file từng center (ZIP) hoặc file cả kỳ.
 
@@ -20,7 +20,7 @@ Lần đầu cần chọn file `.xlsm` đang dùng ở trang **Nạp dữ liệu
 | RT01 | `hub24.apollo.vn:3333/retailreport/book-gift-pt-fee`, bảng số 2 |
 | CTB | `hub24.apollo.vn:7777/sunintergration/dailyinterface`, AHN và ATH, thêm 5 ngày đầu tháng sau |
 | Hóa đơn bán ra | Công cụ Tải HĐ hàng loạt trên `hoadondientu.gdt.gov.vn`, hai tài khoản; hoặc file ZIP tự tải bằng công cụ này |
-| RUN112 | File |
+| RUN112 | File, sheet `RUN112`, dữ liệu từ dòng 8 |
 
 ## Tiện ích
 

@@ -24,7 +24,9 @@ export const hdRow = (series, number, date, total, status = 'Hóa đơn gốc', 
 export const hdSheets = rows => sheet('HD', [hdColumns, ...rows], 6);
 const glHeads = ['Transaction Reference', 'Transaction Date', 'Account Code', 'Description', 'Base Amount', 'Debit/Credit', 'L07', 'L08'];
 export const glRow = (ref, date, description, amount, l07 = 'HN0005.NVL') => [ref, date, '112101', description, amount, 'D', l07, 'TUIT01'];
-export const glSheets = rows => sheet('RUN112', [['AHN+ATH'], glHeads, ...rows]);
+// The export opens with six lines of parameters: headings on row 7, data from row 8.
+export const glTable = rows => [['BU', 'AHN+ATH'], ['PERRIOD', '10/2026'], ['Acc code', '<<112%'], ['Asset Code', '<ALL>'], ['T8', '<ALL>'], [], glHeads, ...rows];
+export const glSheets = rows => sheet('RUN112', glTable(rows));
 export const ctbRow = (ref, token, l07 = 'HN0005.NVL', side = 'C', date = 5102026) => [ref, date, token, side, l07, 'AHN'];
 export const ctbSheets = rows => sheet('CTB', [['REFERENCE', 'T_DATE', 'VN_DESC2', 'D_C', 'L07', 'L10'], ...rows]);
 

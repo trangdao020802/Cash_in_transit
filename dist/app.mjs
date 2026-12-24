@@ -30,7 +30,7 @@ const slots = {
   ctb: {name: 'CTB', from: 'Hub · Daily Interface, AHN và ATH', job: 'ctb'},
   hd1: {name: 'Hóa đơn bán ra · tài khoản 1', from: 'Công cụ Tải HĐ hàng loạt trên trang thuế', job: 'hd', other: 'hd2'},
   hd2: {name: 'Hóa đơn bán ra · tài khoản 2', from: 'Công cụ Tải HĐ hàng loạt trên trang thuế', job: 'hd', other: 'hd1'},
-  gl: {name: 'RUN112', from: 'File sổ GL tài khoản 112'}
+  gl: {name: 'RUN112', from: 'File sổ GL tài khoản 112 · sheet RUN112, dữ liệu từ dòng 8'}
 };
 const paymentTabs = ['Card', 'Trans', 'Cash', 'BR chờ phân loại', '113 tháng trước'];
 const paymentFilters = {

@@ -31,7 +31,7 @@ const layouts = {
     [9, 'ten cong ty|ten nguoi ban', true]
   ]},
   gl: {label: 'RUN112', columns: ['Transaction Reference', 'Transaction Date', 'Account Code', 'Description', 'Base Amount',
-    'Debit/Credit', 'L07', 'L08'], scan: 30, fields: [
+    'Debit/Credit', 'L07', 'L08'], heading: 7, fields: [
     [0, 'transaction reference|trans reference|reference'], [1, 'transaction date|trans date'], [2, 'account code|acc code|account'],
     [3, 'description|main description'], [4, 'base amount'], [5, 'debit credit|d c'], [6, 'l07|l7|l 07|l 7'], [7, 'l08|l8|l 08|l 8']
   ]},
@@ -75,9 +75,28 @@ function findTable(kind, rows) {
   return {best};
 }
 
-const sameKind = {pml: 'pml', retail: 'retail', hd: 'hd', ctb: 'ctb', run112: 'gl'};
+// RUN112 has one fixed place: the sheet RUN112, headings on row 7, data from row 8.
+function locateLedger(sheets) {
+  const {heading, columns} = layouts.gl;
+  const nameOf = sheet => words(sheet.name).replaceAll(' ', '');
+  let found = sheets.filter(sheet => nameOf(sheet) === 'run112');
+  if (!found.length) found = sheets.filter(sheet => nameOf(sheet).startsWith('run112'));
+  if (!found.length && sheets.length === 1) found = sheets;
+  if (!found.length) throw Error('File không có sheet RUN112.');
+  if (found.length > 1) throw Error('File có nhiều sheet RUN112: ' + found.map(sheet => sheet.name).join(', ') + '. Đặt tên RUN112 cho sheet cần nạp.');
+  const [sheet] = found;
+  const index = sheet.rows.findIndex(row => row.no === heading);
+  const {map, missing} = index < 0 ? {missing: columns} : matchHeader(layouts.gl, sheet.rows[index].cells);
+  if (missing.length) {
+    throw Error('Sheet ' + sheet.name + ': dòng ' + heading + ' phải là tiêu đề, dữ liệu lấy từ dòng ' + (heading + 1) + '. Dòng ' + heading + ' đang thiếu cột ' + missing.join(', ') + '.');
+  }
+  return {sheet, index, map};
+}
+
+const sameKind = {pml: 'pml', retail: 'retail', hd: 'hd', ctb: 'ctb'};
 
 export function locateSource(kind, sheets) {
+  if (kind === 'gl') return locateLedger(sheets);
   // The invoice tool lists purchases on a sheet of the same layout.
   if (kind === 'hd') sheets = sheets.filter(sheet => !words(sheet.name).includes('mua vao'));
   const named = sheets.filter(sheet => sameKind[words(sheet.name)] === kind);

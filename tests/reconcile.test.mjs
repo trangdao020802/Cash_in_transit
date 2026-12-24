@@ -24,8 +24,8 @@ test('ghép theo VN_DESC2 và phân loại phần còn lại', () => {
     [10, states.matched, 'green'], [11, states.now, 'yellow'], [12, 'Nghi xuất bù đầu tháng', 'orange'], [13, 'BR về 02/11/2026 BRV13', 'yellow'],
     [14, 'Kiểm tra REFERENCE / số tiền', 'orange'], [15, states.now, 'yellow'],
     ['BRV14', 'BRV14 của GL = ' + token(14, 12) + ' của CTB, không có trong PML.', 'orange'],
-    ['BRV99', 'BRV99 của GL · RUN112 dòng 6 · Không thấy cặp BR + L07 HN0005.NVL trên CTB.', 'orange'],
-    ['BRV97', 'RUN112 dòng 8 · Chưa xác định Card/Cash/Trans từ diễn giải.', 'orange']]);
+    ['BRV99', 'BRV99 của GL · RUN112 dòng 11 · Không thấy cặp BR + L07 HN0005.NVL trên CTB.', 'orange'],
+    ['BRV97', 'RUN112 dòng 13 · Chưa xác định Card/Cash/Trans từ diễn giải.', 'orange']]);
   assert.deepEqual(result.prior.map(row => row.ref), ['BRV98']);
   const [summary] = checkSummary(result);
   assert.deepEqual([summary.received, summary.now, summary.prior], [1000 + 5100 + 700 + 1 + 9000, 12000, 9000]);

@@ -3,7 +3,7 @@ import {after, before, test} from 'node:test';
 import {readSheets} from '../dist/workbook.mjs';
 import {workbook} from '../dist/xlsx-export.mjs';
 import {available, hurry, openBrowser, site} from './browser.mjs';
-import {day} from './fixtures.mjs';
+import {day, glTable} from './fixtures.mjs';
 import {branches, mockWeb} from './mock-web.mjs';
 
 const skip = available ? false : 'Máy này không có Playwright.';
@@ -68,8 +68,7 @@ test('chọn kỳ, vùng, center rồi lấy đủ nguồn và lập bút toán'
     await page.waitForFunction(() => document.visibilityState === 'visible');
   }
 
-  const heads = ['Transaction Reference', 'Transaction Date', 'Account Code', 'Description', 'Base Amount', 'Debit/Credit', 'L07', 'L08'];
-  const gl = await workbook([{name: 'RUN112', rows: [heads, ...web.data.bank.map(([ref, received, ...rest]) => [ref, {v: day(received), format: 'date'}, ...rest])]}]);
+  const gl = await workbook([{name: 'RUN112', rows: glTable(web.data.bank.map(([ref, received, ...rest]) => [ref, {v: day(received), format: 'date'}, ...rest]))}]);
   const chooser = page.waitForEvent('filechooser');
   await page.click('[data-action="file"][data-slot="gl"]');
   await (await chooser).setFiles({name: 'RUN112.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from(gl)});

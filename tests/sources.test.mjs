@@ -63,6 +63,23 @@ test('RUN112 chỉ giữ BR Nợ 112 học phí từ đầu kỳ', () => {
   assert.deepEqual([link.token, link.date, link.side], ['NVL0210202600000012', day(5), 'C']);
 });
 
+test('RUN112 lấy đúng sheet RUN112, tiêu đề dòng 7, dữ liệu từ dòng 8', () => {
+  const [run] = glSheets([glRow('BRV1', day(3), 'Tuition by Card NVL', 100)]);
+  const other = {name: 'Sheet1', rows: glSheets([glRow('BRV9', day(3), 'Tuition by Card NVL', 900)])[0].rows};
+  for (const name of ['RUN112', 'Run 112', 'RUN112 T10']) {
+    const source = read('gl', [other, {...run, name}]);
+    assert.deepEqual([source.sheet, source.rows.map(row => [row.no, row.ref])], [name, [[8, 'BRV1']]]);
+  }
+  assert.equal(read('gl', [{...run, name: 'RUN112 T10'}, run]).sheet, 'RUN112');
+  assert.equal(read('gl', [other]).rows[0].ref, 'BRV9');
+  assert.throws(() => read('gl', [other, {...other, name: 'Sheet2'}]), /không có sheet RUN112/);
+  assert.throws(() => read('gl', [{...run, name: 'RUN112 T9'}, {...run, name: 'RUN112 T10'}]), /RUN112 T9, RUN112 T10/);
+  const moved = {...run, rows: run.rows.map(row => ({...row, no: row.no - 1}))};
+  assert.throws(() => read('gl', [moved]), /dòng 7 phải là tiêu đề, dữ liệu lấy từ dòng 8. Dòng 7 đang thiếu cột Transaction Reference/);
+  const renamed = {...run, rows: run.rows.map(row => ({...row, cells: row.cells.map(cell => cell === 'Base Amount' ? 'Amount VND' : cell)}))};
+  assert.throws(() => read('gl', [renamed]), /Dòng 7 đang thiếu cột Base Amount/);
+});
+
 test('đọc lại file Excel do web xuất và danh mục center', async () => {
   const center = ['HN5.NVL', 'C26TVL', '131NVL01', 'HN0005.NVL', 'NVL', '', 'AHN'];
   const bytes = await workbook([{name: '_PML_DATA', rows: [['Center'], [...Array(30).fill(''), ...center]]}, {name: 'CHECK', rows: [['Bỏ qua']]},
