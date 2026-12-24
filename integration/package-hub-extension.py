@@ -8,9 +8,12 @@ output = project / "dist" / "ZHN_Hub_Connect.zip"
 files = [
     sources / "manifest.json",
     sources / "background.js",
+    sources / "pages.js",
     sources / "zhn-bridge.js",
+    project / "dist" / "centers.mjs",
     project / "dist" / "domain.mjs",
     project / "dist" / "hub-protocol.mjs",
+    project / "dist" / "sources.mjs",
 ]
 
 with ZipFile(output, "w") as archive:

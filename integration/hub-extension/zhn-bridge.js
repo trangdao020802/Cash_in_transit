@@ -1,12 +1,11 @@
 (() => {
-  const origin = location.origin;
-  const channel = 'zhn-hub/v1';
+  const {origin} = location;
+  const channel = 'zhn-hub/v2';
   if (window.top !== window) return;
 
   let connection;
   const relay = message => window.postMessage({...message, channel, direction: 'bridge'}, origin);
-  const ready = () => relay({type: 'ready', version: chrome.runtime.getManifest().version, reconciliation: true,
-    reconciliationDetailVersion: 2, reconciliationPageProbe: true, ctbVnDesc1: true, crL06: true});
+  const ready = () => relay({type: 'ready', version: chrome.runtime.getManifest().version});
 
   window.addEventListener('message', event => {
     if (event.source !== window || event.origin !== origin) return;
@@ -22,7 +21,7 @@
       return;
     }
     if (message.type !== 'pull' || typeof message.id !== 'string' || connection) return;
-    const {id, period, bu} = message;
+    const {id, job} = message;
     try {
       const port = chrome.runtime.connect({name: 'zhn-hub'});
       connection = {port, id};
@@ -37,12 +36,12 @@
       port.onDisconnect.addListener(() => {
         if (connection?.port !== port) return;
         connection = undefined;
-        relay({type: 'error', id, message: 'Kết nối Hub đã ngắt. Tải lại trang ZHN và thử lại.'});
+        relay({type: 'error', id, message: 'Tiện ích đã ngắt kết nối. Tải lại trang rồi thử lại.'});
       });
-      port.postMessage({id, period, bu});
+      port.postMessage({id, job});
     } catch {
       connection = undefined;
-      relay({type: 'error', id, message: 'Tải lại trang ZHN để mở bộ kết nối Hub.'});
+      relay({type: 'error', id, message: 'Tiện ích vừa được cập nhật. Tải lại trang rồi thử lại.'});
     }
   });
 

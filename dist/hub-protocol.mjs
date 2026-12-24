@@ -1,76 +1,89 @@
-import {amount, clean, dateOf, dimension, priorPeriod} from './domain.mjs';
+import {centerScope} from './centers.mjs';
+import {clean, periodInfo, serialOf} from './domain.mjs';
+import {hdColumns} from './sources.mjs';
 
+export const hubChannel = 'zhn-hub/v2';
+export const hubVersion = '2.0.0';
+export const hubMatch = 'https://hub24.apollo.vn/*';
 export const hubOrigin = 'https://hub24.apollo.vn:7777';
-export const hubPath = '/SunIntergration/dailyinterface';
-export const hubChannel = 'zhn-hub/v1';
-export const hubReports = Object.freeze({CashToBank: 'pml', InvoiceDetail: 'cr'});
-export const hubColumns = Object.freeze([
-  'REFERENCE', 'Period', 'T_DATE', 'ACCOUNT_CODE', 'MAIN_DESC', 'VN_DESC2', 'VN_DESC3',
-  'D_C', 'JOURNAL_TYPE', 'BASE_AMOUNT', 'COURSE', 'L07', 'L08', 'L10'
-]);
-export const hubCtbColumns = Object.freeze([...hubColumns, 'VN_DESC1']);
-export const hubCrColumns = Object.freeze([...hubColumns, 'L06']);
-export const hubReportColumns = report => report === 'CashToBank' ? hubCtbColumns : hubCrColumns;
-export const isHubReportRow = (report, row) => Array.isArray(row) && (row.length === hubColumns.length ||
-  row.length === hubReportColumns(report).length);
-export const hubPageSize = 100;
-export const reconciliationPath = '/report/ReconciliationReport';
-export const reconciliationProbeSize = 50;
-export const reconciliationDetailVersion = 2;
-export const reconciliationColumns = Object.freeze([
-  'Center code', 'Invoice date', 'Transaction date', 'VAT Invoice No.', 'Final payment amount invoice', 'Payment code'
-]);
+export const retailOrigin = 'https://hub24.apollo.vn:3333';
+export const paymentPath = '/report/paymentlist';
+export const retailPath = '/retailreport/book-gift-pt-fee';
+export const sunPath = '/SunIntergration/dailyinterface';
+export const sunPageSize = 100;
+export const sunColumns = Object.freeze(['REFERENCE', 'T_DATE', 'ACCOUNT_CODE', 'MAIN_DESC', 'VN_DESC2', 'D_C', 'BASE_AMOUNT', 'L07', 'L08', 'L10']);
+export const northRegionId = '1';
+// BRs received in the first days of the next month can settle invoices of this period.
+export const lateDays = 5;
+export const maxRows = 20000;
 
-export function hubScope(period, bu) {
-  if (typeof period !== 'string' || !/^2[01]\d\d-(?:0[1-9]|1[0-2])$/.test(period) ||
-      !['ALL', 'AHN', 'ATH'].includes(bu)) throw Error('Chọn kỳ kế toán và BU hợp lệ.');
-  return {period, bu, regions: bu === 'ALL' ? ['AHN', 'ATH'] : [bu]};
-}
+export const taxOrigin = 'https://hoadondientu.gdt.gov.vn';
+export const taxPageSize = 50;
+export const taxServices = Object.freeze(['query', 'sco-query']);
 
-export function monthRange(period) {
-  const [year, month] = period.split('-').map(Number);
-  return {fromDate: period + '-01', toDate: period + '-' + new Date(Date.UTC(year, month, 0)).getUTCDate()};
-}
+const iso = serial => new Date((serial - 25569) * 86400000).toISOString().slice(0, 10);
 
-export function hubParams(period, region, report, page = 1) {
-  const {fromDate, toDate} = monthRange(period);
-  const params = {fromDate, toDate, sunRegion: region, type: report, p: page, ps: hubPageSize};
-  if (report === 'CashToBank') {
-    params.reconciledFromDate = fromDate;
-    params.reconciledToDate = toDate;
+export function hubJob(job) {
+  const source = job?.source;
+  if (!['pml', 'retail', 'ctb', 'hd'].includes(source)) throw Error('Nguồn dữ liệu không hợp lệ.');
+  const info = periodInfo(job.period);
+  const base = {source, period: info.period, from: iso(info.start), to: iso(info.end - 1)};
+  if (source === 'hd') {
+    const other = Array.isArray(job.other) ? job.other.filter(value => /^\d{10}(?:-\d{3})?$/.test(value)).slice(0, 4) : [];
+    return {...base, other};
   }
-  return params;
+  return {...base, region: job.region, centers: centerScope(job.region, Array.isArray(job.centers) ? job.centers : [])};
 }
 
-export function hubViewUrl(period, region, report = 'CashToBank', range) {
-  const params = hubParams(period, region, report);
-  if (range && report === 'CashToBank') {
-    params.fromDate = params.reconciledFromDate = range.fromDate;
-    params.toDate = params.reconciledToDate = range.toDate;
-  }
-  return hubOrigin + hubPath + '?' + new URLSearchParams(params);
-}
-
-export function reconciliationUrl(period, page = 1, pageSize = reconciliationProbeSize) {
-  const params = new URLSearchParams({...monthRange(priorPeriod(period)), region: 1, ps: pageSize, paymentType: 0});
+export function paymentUrl(job, regionId, centerIds, size, page = 1) {
+  const params = new URLSearchParams({fromDate: job.from, toDate: job.to, region: regionId});
+  if (centerIds.length) params.set('centers', centerIds.join('_'));
+  params.set('ps', size);
   if (page > 1) params.set('p', page);
-  return hubOrigin + reconciliationPath + '?' + params;
+  return hubOrigin + paymentPath + '?' + params;
 }
 
-export function openingHubRows(rows, period) {
-  const previous = priorPeriod(period);
-  const details = [];
-  for (const [centerCode, issued, received, vat, payment, paymentCode] of rows) {
-    const invoiceDate = dateOf(issued);
-    const invoiceNo = dimension(vat);
-    const transactionDate = dateOf(received);
-    if (!invoiceNo || invoiceDate.slice(0, 7) !== previous ||
-        (transactionDate && transactionDate.slice(0, 7) < period)) continue;
-    const center = dimension(centerCode);
-    const value = amount(payment);
-    if (!center || value === null) throw Error('Reconciliation Report có dòng chuyển kỳ thiếu mã trung tâm hoặc số tiền.');
-    details.push({center, invoiceDate, invoiceNo, transactionDate, value, paymentCode: dimension(paymentCode),
-      dateIssue: Boolean(clean(received) && !transactionDate)});
-  }
-  return details;
+export const retailUrl = (job, regionId) => retailOrigin + retailPath + '?' +
+  new URLSearchParams({regionId, fromDate: job.from, toDate: job.to, isFree: 'false'});
+
+export function sunRanges(job, today) {
+  const {end: next} = periodInfo(job.period);
+  const ranges = [{from: job.from, to: job.to}];
+  if (today >= next) ranges.push({from: iso(next), to: iso(Math.min(today, next + lateDays - 1))});
+  return ranges;
 }
+
+export const sunParams = (range, region, page) => ({fromDate: range.from, toDate: range.to, sunRegion: region, type: 'CashToBank',
+  p: page, ps: sunPageSize, reconciledFromDate: range.from, reconciledToDate: range.to});
+export const sunUrl = (range, region) => hubOrigin + sunPath + '?' + new URLSearchParams(sunParams(range, region, 1));
+
+export function taxSearch(job) {
+  const [year, month, last] = job.to.split('-');
+  return 'tdlap=ge=01/' + month + '/' + year + 'T00:00:00;tdlap=le=' + last + '/' + month + '/' + year + 'T23:59:59';
+}
+
+const invoiceStates = {1: 'Hóa đơn gốc', 2: 'Hóa đơn thay thế', 3: 'Hóa đơn điều chỉnh', 4: 'Bị thay thế', 5: 'Bị điều chỉnh', 6: 'Đã hủy'};
+const officeStates = {0: 'CQT đã nhận', 1: 'Đang kiểm tra điều kiện cấp mã', 2: 'CQT từ chối hóa đơn', 3: 'Đủ điều kiện cấp mã', 4: 'Không đủ điều kiện cấp mã',
+  5: 'Đã cấp mã hóa đơn', 6: 'CQT đã nhận không mã', 7: 'Đã kiểm tra định kỳ HĐĐT không có mã', 8: 'CQT đã nhận hóa đơn máy tính tiền'};
+export const voidStates = Object.freeze([invoiceStates[4], invoiceStates[6]]);
+
+// The portal sends UTC timestamps; invoice dates follow Vietnam time.
+function localSerial(value, withTime) {
+  const time = Date.parse(value);
+  if (!Number.isFinite(time)) return '';
+  const serial = (time + 7 * 3600000) / 86400000 + 25569;
+  return withTime ? serial : Math.floor(serial);
+}
+
+export function taxRow(invoice, index) {
+  const row = [index + 1, clean(invoice.khmshdon), clean(invoice.khhdon), clean(invoice.shdon), invoiceStates[invoice.tthai] ?? 'Trạng thái ' + clean(invoice.tthai),
+    localSerial(invoice.tdlap), localSerial(invoice.nky, true), officeStates[invoice.ttxly] ?? clean(invoice.ttxly), clean(invoice.mhdon), clean(invoice.nbten),
+    clean(invoice.nmten), clean(invoice.nmtnmua), clean(invoice.nmmst), invoice.tgtcthue ?? '', invoice.tgtthue ?? '', invoice.tgtttbso ?? ''];
+  if (!row[2] || !row[3] || !row[5] || typeof invoice.tgtttbso !== 'number') {
+    throw Error('Cổng thuế trả hóa đơn ' + (row[2] || '?') + ' số ' + (row[3] || '?') + ' thiếu ngày lập hoặc tổng tiền.');
+  }
+  return row;
+}
+export const taxColumns = hdColumns;
+
+export const todaySerial = (now = new Date()) => serialOf(now.getFullYear(), now.getMonth() + 1, now.getDate());

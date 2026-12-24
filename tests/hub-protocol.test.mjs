@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {hubJob, paymentUrl, retailUrl, sunRanges, taxRow, taxSearch} from '../dist/hub-protocol.mjs';
+import {day} from './fixtures.mjs';
+
+const job = hubJob({source: 'pml', period: '2026-12', region: 'north', centers: ['HN2.TH', 'HN5.NVL']});
+
+test('địa chỉ báo cáo đúng kỳ, vùng và center', () => {
+  assert.equal(retailUrl(job, '1'), 'https://hub24.apollo.vn:3333/retailreport/book-gift-pt-fee?regionId=1&fromDate=2026-12-01&toDate=2026-12-31&isFree=false');
+  assert.equal(paymentUrl(job, '1', ['87', '66'], 200, 2), 'https://hub24.apollo.vn:7777/report/paymentlist?fromDate=2026-12-01&toDate=2026-12-31&region=1&centers=87_66&ps=200&p=2');
+  assert.equal(taxSearch(hubJob({source: 'hd', period: '2026-02'})), 'tdlap=ge=01/02/2026T00:00:00;tdlap=le=28/02/2026T23:59:59');
+  assert.throws(() => hubJob({source: 'pml', period: '2026-12', region: 'north', centers: ['HCM1.DBP']}), /thuộc vùng North/);
+  assert.throws(() => hubJob({source: 'gl', period: '2026-12'}), /không hợp lệ/);
+});
+
+test('CTB lấy thêm BR đầu tháng sau khi tháng đó đã bắt đầu', () => {
+  const october = hubJob({source: 'ctb', period: '2026-10', region: 'north', centers: ['HN2.TH']});
+  assert.deepEqual(sunRanges(october, day(31)), [{from: '2026-10-01', to: '2026-10-31'}]);
+  assert.deepEqual(sunRanges(october, day(2, 11))[1], {from: '2026-11-01', to: '2026-11-02'});
+  assert.deepEqual(sunRanges(october, day(20, 12))[1], {from: '2026-11-01', to: '2026-11-05'});
+});
+
+test('hóa đơn cổng thuế đổi sang giờ Việt Nam và cột của sheet HD', () => {
+  const invoice = {khmshdon: 1, khhdon: 'C26TVL', shdon: 12, tthai: 5, ttxly: 5, tdlap: '2026-10-30T17:00:00Z', nky: '2026-10-31T05:00:00Z', nbten: 'Công ty A', nmtnmua: 'An', tgtttbso: -500};
+  const row = taxRow(invoice, 0);
+  assert.deepEqual([row[2], row[3], row[4], row[5], row[6], row[9], row[11], row[15]], ['C26TVL', '12', 'Bị điều chỉnh', day(31), day(31) + 0.5, 'Công ty A', 'An', -500]);
+  assert.throws(() => taxRow({...invoice, tgtttbso: null}, 0), /C26TVL số 12 thiếu ngày lập hoặc tổng tiền/);
+});
