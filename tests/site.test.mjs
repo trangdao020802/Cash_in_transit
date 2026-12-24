@@ -14,6 +14,7 @@ before(async () => {
   if (skip) return;
   web = await mockWeb();
   context = await openBrowser(web.args, {viewport: {width: 1360, height: 900}});
+  await (await context.newPage()).goto('https://hub24.apollo.vn:7777/home');
   page = await context.newPage();
   page.setDefaultTimeout(10000);
   page.on('pageerror', error => errors.push(error.message));
@@ -40,6 +41,31 @@ const save = async selector => {
   return {name: file.suggestedFilename(), bytes: Buffer.concat(chunks)};
 };
 
+test('danh mục center có sẵn, nhớ chỗ đã sửa và cập nhật được từ file Center', {skip, timeout: 40000}, async () => {
+  assert.match(await page.locator('.book').innerText(), /đã ghi nhớ .* 40 center/s);
+  const field = (code, name) => page.locator('[data-code="' + code + '"][data-field="' + name + '"]');
+  await go('centers');
+  await page.click('[data-action="center-filter"][data-value="all"]');
+  assert.deepEqual([await field('HN25.LTT', 'account').inputValue(), await field('HN25.LTT', 'prefix').inputValue()], ['131LTT02', 'LET']);
+  await field('HP1.LHP', 'series').fill('c26tlh');
+  await field('HP1.LHP', 'series').press('Tab');
+  await settled();
+  await go('load');
+  const bytes = await workbook([{name: 'Sheet1', rows: [['l07', 'ký hiệu hóa đơn', 'BUSSINESS', 'tk 131', 'center'], ['HCM001.DBP', 'C26TDB', 'AHC', '131DBP01', 'HCM1.DBP']]}]);
+  const chooser = page.waitForEvent('filechooser');
+  await page.click('[data-action="workbook"]');
+  await (await chooser).setFiles({name: 'Center.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from(bytes)});
+  await page.waitForFunction(() => document.querySelector('.book').innerText.includes('41 center'));
+  await page.reload();
+  await page.waitForSelector('.source-lines');
+  assert.match(await page.locator('.book').innerText(), /41 center/);
+  await go('centers');
+  await page.click('[data-action="center-filter"][data-value="all"]');
+  assert.deepEqual([await field('HP1.LHP', 'series').inputValue(), await field('HCM1.DBP', 'prefix').inputValue(), await field('HN5.NVL', 'l07').inputValue()], ['C26TLH', 'DBP', 'HN0005.NVL']);
+  await go('load');
+  assert.deepEqual(errors, []);
+});
+
 test('chọn kỳ, vùng, center rồi lấy đủ nguồn và lập bút toán', {skip, timeout: 120000}, async () => {
   await page.fill('[data-input="period"]', '2026-10');
   await page.waitForFunction(() => document.querySelector('#period-label').textContent === 'Kỳ 10/2026');
@@ -59,7 +85,8 @@ test('chọn kỳ, vùng, center rồi lấy đủ nguồn và lập bút toán'
     await settled();
     await page.click('[data-action="pull"][data-slot="' + slot + '"]');
     await page.waitForFunction(slot => document.querySelector('[data-slot="' + slot + '"] .pill').textContent === 'Chờ bạn thao tác', slot, {timeout: 20000});
-    const portal = context.pages().find(tab => tab.url().includes('hoadondientu'));
+    const link = page.locator('[data-slot="' + slot + '"] .source-open');
+    const portal = slot === 'hd1' ? (await Promise.all([context.waitForEvent('page'), link.click()]))[0] : context.pages().find(tab => tab.url().includes('hoadondientu'));
     if (slot === 'hd2') await portal.click('#out');
     await portal.fill('#account', account);
     await portal.click('#in');

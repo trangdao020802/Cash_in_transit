@@ -1,6 +1,6 @@
 import {regions} from './centers.mjs';
 import {dateText, invoiceText, periodInfo, upper, words} from './domain.mjs';
-import {hubChannel, hubVersion} from './hub-protocol.mjs';
+import {hubChannel, hubVersion, openPages} from './hub-protocol.mjs';
 
 const paths = {
   logo: '<path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4"/>',
@@ -39,7 +39,7 @@ const paymentFilters = {
 };
 
 const ui = {view: null, busy: '', sheet: 'Card', filter: 'all', center: '', query: '', page: 1, journalPage: 1, centerFilter: 'present', centerQuery: '', file: null};
-const hub = {version: '', old: false, job: null, stop: false, errors: {}};
+const hub = {version: '', old: false, job: null, stop: false, errors: {}, details: {}};
 
 /* Worker requests */
 const worker = new Worker('./worker.mjs', {type: 'module'});
@@ -112,19 +112,20 @@ window.addEventListener('message', ({source, origin, data}) => {
   job.timer = setTimeout(() => job.finish(Error('Tiện ích không phản hồi. Tải lại trang rồi lấy lại.')), 150000);
   if (data.type === 'started') job.rows.length = 0;
   else if (data.type === 'rows') for (const row of data.rows) job.rows.push(row);
-  else if (data.type === 'error') job.finish(Error(data.message));
+  else if (data.type === 'error') job.finish(Object.assign(Error(data.message), {detail: data.detail}));
   else if (data.type === 'done') {
     job.finish(data.total === job.rows.length ? null : Error('Dữ liệu nhận về thiếu dòng. Bấm lấy lại.'), data);
   } else if (data.text) {
     job.text = data.text;
     job.login = data.type === 'login';
+    job.open = Object.hasOwn(openPages, data.open ?? '') ? openPages[data.open] : null;
     const line = $('.source-line[data-slot="' + job.slot + '"]');
     if (line) line.outerHTML = sourceRow(job.slot);
   }
 });
 
 const receive = (slot, job) => new Promise((resolve, reject) => {
-  const entry = {id: crypto.randomUUID(), slot, rows: [], text: 'Đang mở trang báo cáo', login: false};
+  const entry = {id: crypto.randomUUID(), slot, rows: [], text: 'Đang tìm tab Hub', login: false};
   entry.finish = (error, data) => {
     clearTimeout(entry.timer);
     if (hub.job === entry) hub.job = null;
@@ -139,7 +140,7 @@ async function pull(list) {
   if (hub.job || ui.busy) return;
   hub.stop = false;
   const {period, settings} = ui.view;
-  for (const slot of list) hub.errors[slot] = '';
+  for (const slot of list) hub.errors[slot] = hub.details[slot] = '';
   for (const slot of list) {
     if (hub.stop) break;
     const {job: source, other} = slots[slot];
@@ -154,7 +155,10 @@ async function pull(list) {
       const done = await change('source', {slot, sheets: [{name: source.toUpperCase(), rows: table}], meta}, 'Đang kiểm tra ' + slots[slot].name);
       if (done instanceof Error) hub.errors[slot] = done.message;
     } catch (error) {
-      if (!hub.stop) hub.errors[slot] = error.message;
+      if (!hub.stop) {
+        hub.errors[slot] = error.message;
+        hub.details[slot] = error.detail;
+      }
     }
     render();
   }
@@ -208,7 +212,8 @@ function centerPicker() {
 function sourceRow(slot) {
   const {name, from, job} = slots[slot], meta = ui.view.slots[slot], active = hub.job?.slot === slot, error = hub.errors[slot];
   const state = active ? pill('blue', hub.job.login ? 'Chờ bạn thao tác' : 'Đang lấy') : error ? pill('red', 'Chưa lấy được') : meta ? pill('green', 'Đã nạp') : pill('neutral', 'Chưa có');
-  const detail = active ? '<span class="source-progress"><span class="spinner"></span><span>' + esc(hub.job.text) + '</span></span>'
+  const detail = active ? '<span class="source-progress"><span class="spinner"></span><span>' + esc(hub.job.text) + '</span></span>' +
+      (hub.job.login && hub.job.open ? '<a class="source-open" href="' + hub.job.open.url + '" target="_blank" rel="noopener">' + esc(hub.job.open.label) + '</a>' : '')
     : meta ? esc((meta.origin === 'web' ? 'Lấy từ web' : meta.name) + ' · ' + stamp(meta.at) +
       (meta.accounts?.length ? ' · MST ' + meta.accounts.join(', ') : '')) : esc(from);
   const locked = Boolean(hub.job) || Boolean(ui.busy);
@@ -216,7 +221,7 @@ function sourceRow(slot) {
     '<div class="source-count">' + (meta ? '<strong>' + number.format(meta.count) + ' dòng</strong>' + (slot === 'ctb' ? '' : '<small>' + number.format(meta.total) + ' đ</small>') : '') + '</div><div class="button-row">' +
     (active ? button('Dừng', 'stop') : (job ? button(meta ? 'Lấy lại' : 'Lấy từ web', 'pull', {glyph: 'sync', disabled: locked || !hub.version || hub.old, data: {slot}}) : '') +
       button('Chọn file', 'file', {tone: job ? 'ghost' : 'secondary', glyph: 'upload', disabled: locked, data: {slot}}) + (meta ? '<button type="button" class="icon-button" data-action="remove" data-slot="' + slot + '" aria-label="Bỏ ' + esc(name) + '"' + (locked ? ' disabled' : '') + '>' + icon('x') + '</button>' : '')) +
-    '</div>' + (error && !active ? '<p class="source-error">' + esc(error) + '</p>' : '') + (meta?.notes?.length && !active ? '<p class="source-note">' + esc(meta.notes.join(' ')) + '</p>' : '') + '</div>';
+    '</div>' + (error && !active ? '<div class="source-error"><p>' + esc(error) + '</p>' + (hub.details[slot] ? '<details><summary>Chi tiết kỹ thuật</summary><code>' + esc(hub.details[slot]) + '</code></details>' : '') + '</div>' : '') + (meta?.notes?.length && !active ? '<p class="source-note">' + esc(meta.notes.join(' ')) + '</p>' : '') + '</div>';
 }
 
 function setup() {
@@ -237,8 +242,8 @@ function renderLoad() {
     '<div class="field"><span>Center</span>' + centerPicker() + '</div><div class="field"><span>Ngày</span><span class="scope-dates">' + dateText(info.start) + ' – ' + dateText(info.end - 1) + '</span></div></div>' +
     button('Lấy Payment List, RT01, CTB', 'pull-all', {tone: 'primary', glyph: 'sync', disabled: locked || !ready || !settings.centers.length}) + '</section>' + (ready ? '' : setup()) +
     '<section class="panel source-lines" aria-label="Nguồn dữ liệu">' + Object.keys(slots).map(sourceRow).join('') + '</section>' +
-    '<section class="panel book"><div><strong>File Excel đối soát</strong><p>' + (directory.length ? 'Danh mục đang có ' + directory.length + ' center.' : 'Chưa có danh mục center.') +
-    ' Chọn file .xlsm đang dùng để lấy L07, TK 131, ký hiệu hóa đơn. Sheet nguồn đúng kỳ cũng được nạp vào ô còn trống.</p></div>' + button('Chọn file .xlsm', 'workbook', {glyph: 'upload', disabled: locked}) + '</section>' +
+    '<section class="panel book"><div><strong>Danh mục center</strong><p>Web đã ghi nhớ L07, TK 131, ký hiệu hóa đơn của ' + directory.length +
+    ' center. Chỉ chọn file khi danh mục thay đổi: file Center hoặc workbook Tiền đang chuyển.</p></div>' + button('Cập nhật từ file', 'workbook', {glyph: 'upload', disabled: locked}) + '</section>' +
     (ready ? setup() : '') + (Object.keys(ui.view.slots).length ? '<div class="danger-line">' + button('Xóa dữ liệu kỳ ' + info.label, 'clear', {tone: 'ghost', disabled: locked}) + '</div>' : '');
 }
 

@@ -262,16 +262,35 @@ export function mergeInvoices(sources) {
 }
 
 const directorySheet = 'PML DATA';
+const directoryLabels = {code: ['center'], l07: ['l07'], series: ['ky hieu hoa don'], account: ['tk 131'], business: ['bussiness', 'business']};
+// The center list comes from the accounting workbook, or from a sheet with one line per center.
 export function readDirectory(sheets) {
-  const sheet = sheets.find(item => upper(words(item.name)) === directorySheet);
-  if (!sheet) throw Error('File này không có danh mục center. Chọn workbook Tiền đang chuyển.');
-  const centers = [];
-  for (const {no, cells} of sheet.rows) {
-    if (no < 2 || !clean(cells[30])) continue;
-    const [code, series, account, l07, prefix, alias, business] = Array.from({length: 7}, (_, index) => clean(cells[30 + index]));
-    centers.push({code, series: upper(series), account: upper(account), l07: upper(l07), prefix: upper(prefix), alias, business: upper(business)});
+  const sheet = sheets.find(item => upper(words(item.name)) === directorySheet), centers = [];
+  if (sheet) {
+    for (const {no, cells} of sheet.rows) {
+      if (no < 2 || !clean(cells[30])) continue;
+      const [code, series, account, l07, prefix, alias, business] = Array.from({length: 7}, (_, index) => clean(cells[30 + index]));
+      centers.push({code, series: upper(series), account: upper(account), l07: upper(l07), prefix: upper(prefix), alias, business: upper(business)});
+    }
+  } else {
+    for (const {rows} of sheets) {
+      let columns = null;
+      for (const {cells} of rows) {
+        if (columns) {
+          const field = name => clean(cells[columns[name]]);
+          if (field('code')) centers.push({code: field('code'), series: upper(field('series')), account: upper(field('account')), l07: upper(field('l07')), prefix: '', alias: '', business: upper(field('business'))});
+          continue;
+        }
+        const labels = Array.from(cells, words);
+        const found = Object.entries(directoryLabels).map(([name, options]) => [name, labels.findIndex(label => options.includes(label))]);
+        if (found.every(([, column]) => column >= 0)) columns = Object.fromEntries(found);
+      }
+      if (centers.length) break;
+    }
   }
-  if (!centers.length) throw Error('Danh mục center trong workbook đang trống.');
+  if (!centers.length) throw Error('File này không có danh mục center. Cần các cột center, l07, ký hiệu hóa đơn, tk 131 và business, hoặc workbook Tiền đang chuyển.');
+  const codes = centers.map(center => upper(center.code)), repeated = codes.find((code, index) => codes.indexOf(code) !== index);
+  if (repeated) throw Error('Danh mục center ghi ' + repeated + ' hai lần. Bỏ dòng trùng rồi nạp lại.');
   return centers;
 }
 

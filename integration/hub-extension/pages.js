@@ -1,6 +1,104 @@
 // Chrome serializes each function below and runs it inside a report tab, so
 // every function must stand alone: no imports and no shared helpers.
 
+// Reports load in a hidden frame of a Hub tab the user already has open, so no tab is created
+// and the tab's own page stays as it is. `active` names the frames other runs still use.
+export function mountFrame(name, url, active) {
+  for (const old of document.querySelectorAll('iframe[name^="zhn-report:"]')) if (old.name === name || !active.includes(old.name)) old.remove();
+  const frame = document.createElement('iframe');
+  frame.name = name;
+  frame.tabIndex = -1;
+  frame.setAttribute('aria-hidden', 'true');
+  frame.setAttribute('inert', '');
+  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+  frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:1280px;height:900px;opacity:0;pointer-events:none;border:0';
+  frame.addEventListener('load', () => { frame.dataset.loaded = 'yes'; });
+  frame.src = url;
+  document.documentElement.append(frame);
+  return true;
+}
+
+export const removeFrame = name => { for (const frame of document.querySelectorAll('iframe')) if (frame.name === name) frame.remove(); };
+
+export function frameState(name) {
+  const frame = [...document.querySelectorAll('iframe')].find(item => item.name === name);
+  return {present: Boolean(frame), loaded: frame?.dataset.loaded === 'yes'};
+}
+
+export const frameName = () => window.name;
+
+// Reads the IDs the Hub gives to regions and centers, picking the region when the Center
+// list has not been filled yet. spec: {path, region, codes}
+export function readScope(spec) {
+  const visible = element => element.getClientRects().length > 0;
+  if (/\/(?:login|signin|sign-in)(?:\/|$)/i.test(location.pathname) ||
+      [...document.querySelectorAll('input[type="password"]')].some(visible)) return {login: true};
+  if (location.pathname.toLowerCase().replace(/\/$/, '') !== spec.path.toLowerCase()) return {waiting: 'path'};
+  if (document.readyState === 'loading') return {waiting: 'loading'};
+  const plain = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const names = {nationwide: 'nationwide', 'nation wide': 'nationwide', 'toan quoc': 'nationwide', north: 'north', 'mien bac': 'north', south: 'south', 'mien nam': 'south'};
+  const regionOf = text => names[plain(text).replace(/^(?:region|vung) /, '')];
+  const identity = value => /^(?:number:|string:)?(\d{1,9})$/.exec(String(value ?? '').trim())?.[1];
+  const wanted = new Map(spec.codes.map(code => [code.toUpperCase(), code]));
+  const regions = {}, centers = {};
+  const note = (text, value) => {
+    const id = identity(value);
+    if (id === undefined) return;
+    const region = regionOf(text);
+    if (region) regions[region] ??= id;
+    for (const part of String(text ?? '').toUpperCase().split(/[\s,;|()\[\]:–]+/)) if (wanted.has(part)) centers[wanted.get(part)] ??= id;
+  };
+  const lists = [...document.querySelectorAll('select')];
+  for (const list of lists) {
+    const options = [...list.options].filter(option => identity(option.value) !== undefined);
+    // Some lists number their options by position; those numbers are not the Hub's IDs.
+    const counted = options.length > 4 && new Set(options.map(option => Number(identity(option.value)) - option.index)).size === 1 && Number(identity(options[0].value)) < 2;
+    if (!counted) for (const option of options) note(option.textContent, option.value);
+  }
+  for (const input of document.querySelectorAll('input[type="checkbox"], input[type="radio"]')) {
+    note((input.labels?.[0] ?? input.closest('label, li, tr') ?? input.parentElement)?.textContent, input.value);
+  }
+  for (const item of document.querySelectorAll('[data-value], [data-id]')) note(item.textContent, item.getAttribute('data-value') ?? item.getAttribute('data-id'));
+
+  const box = lists.find(list => ['north', 'south'].every(name => [...list.options].some(option => regionOf(option.textContent) === name)));
+  const target = box && [...box.options].find(option => regionOf(option.textContent) === spec.region);
+  if (target && window.zhnRegion !== spec.region) {
+    window.zhnRegion = spec.region;
+    box.value = target.value;
+    box.dispatchEvent(new Event('input', {bubbles: true}));
+    box.dispatchEvent(new Event('change', {bubbles: true}));
+  }
+  // The page model still lists its choices when the dropdown shows no usable value.
+  if (Object.keys(centers).length < spec.codes.length && window.angular) {
+    const seen = new Set();
+    const scan = (value, depth) => {
+      if (!value || typeof value !== 'object' || seen.has(value) || seen.size > 20000 || value === window || value.nodeType) return;
+      seen.add(value);
+      if (Array.isArray(value)) {
+        if (value.length > 1000) return;
+        for (const item of value) {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+          const keys = Object.keys(item).slice(0, 60);
+          const key = ['centerid', 'regionid', 'id', 'value', 'key'].map(name => keys.find(entry => entry.toLowerCase() === name)).find(Boolean);
+          if (key) for (const entry of keys) if (entry !== key && typeof item[entry] === 'string') note(item[entry], item[key]);
+        }
+        return;
+      }
+      if (depth > 2) return;
+      for (const key of Object.keys(value).slice(0, 200)) if (!key.startsWith('$')) scan(value[key], depth + 1);
+    };
+    try {
+      const pending = [window.angular.element(document.querySelector('[ng-app]') ?? document.documentElement).injector().get('$rootScope')];
+      for (let visited = 0; pending.length && visited < 2000; visited++) {
+        const scope = pending.pop();
+        scan(scope, 0);
+        for (let child = scope.$$childHead; child; child = child.$$nextSibling) pending.push(child);
+      }
+    } catch {}
+  }
+  return {regions, centers, complete: document.readyState === 'complete'};
+}
+
 // Works the report's own filter form as a user would: Region, Center, page size, Search.
 // The Hub does not fill Region from the address, so the address alone is not enough.
 // spec: {path, region, codes, trust, press}
@@ -58,7 +156,7 @@ export function setScope(spec) {
     absent = spec.codes.filter(code => !found.has(code.toUpperCase()));
   }
   const sizes = lists.map(item => ({item, options: [...item.options].filter(option => /^\d+$/.test(option.textContent.trim()))}))
-    .find(({item, options}) => options.length > 1 && options.length >= item.options.length - 1);
+    .find(({item, options}) => options.length > 1 && options.length >= item.options.length - 1 && !options.every(option => /^20\d\d$/.test(option.textContent.trim())));
   const largest = sizes?.options.reduce((best, option) => Number(option.textContent) > Number(best.textContent) ? option : best);
   if (largest && !largest.selected) {
     choose(sizes.item, new Set([largest]));
@@ -70,7 +168,7 @@ export function setScope(spec) {
   if (!search || search.disabled) return {waiting: 'search', ids};
   if (spec.press) {
     window.zhnPressed = true;
-    setTimeout(() => search.click(), 0);
+    search.click();
     return {pressed: true};
   }
   return {ready: true, absent, ids};
@@ -92,10 +190,12 @@ export function readTable(spec) {
   if (document.readyState === 'loading' || [...document.querySelectorAll(
     '[aria-busy="true"], .dataTables_processing, .ant-spin-spinning, .loading-overlay, .k-loading-mask')].some(visible)) return {waiting: 'loading'};
 
-  let busy = false;
+  // `watched` tells whether the page lets us see its unfinished requests at all.
+  let busy = false, watched = false;
   try {
     const service = window.angular?.element(document.querySelector('[ng-app]') ?? document.documentElement).injector()?.get('$http');
     busy = service?.pendingRequests.length > 0 || window.jQuery?.active > 0;
+    watched = Boolean(service) || Number.isInteger(window.jQuery?.active);
   } catch {}
 
   const plain = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -220,28 +320,86 @@ export function readTable(spec) {
   const usable = near.length ? near : tables.length === 1 || found.length === 1 ? counts : [];
   const count = usable.find(item => item.end !== undefined) ?? usable[0];
 
-  const controls = [...document.querySelectorAll('a, button, li, [role="button"]')].filter(element => {
-    if (!element.closest('[class*="pagina" i], [class*="pager" i], nav') || !visible(element)) return false;
-    const label = [element.getAttribute('aria-label'), element.title, element.textContent.length < 20 ? element.textContent : ''].join(' ').trim();
-    return (/\bnext\b|trang sau|trang tiếp|^sau$|›|»/i.test(label) || /(?:^|[\s_-])next(?:$|[\s_-])/i.test(element.className)) && !/last|cuối/i.test(label + ' ' + element.className);
+  // Page buttons differ from report to report: numbers, words, arrows or icons only.
+  const label = element => element.textContent.length < 40 ? element.textContent.replace(/\s+/g, ' ').trim() : '';
+  const isNumber = element => /^\d{1,5}$/.test(label(element));
+  const buttons = bar => [...bar.querySelectorAll('a, button, li, [role="button"], [ng-click], [onclick]')].filter(element => visible(element) && !element.querySelector('a, button, [role="button"]'));
+  const bars = [...document.querySelectorAll('ul, ol, nav, div, td, p')].filter(element => {
+    if (element.contains(holder) || holder.contains(element) || element.textContent.length > 400 || !visible(element)) return false;
+    if (/pagina|pager|paging/i.test(element.className)) return true;
+    const numbers = buttons(element).filter(isNumber).map(item => Number(label(item)));
+    return numbers.length > 1 && numbers.includes(1) && numbers.every((value, index) => !index || value > numbers[index - 1]);
   });
-  const enabled = element => {
-    for (let node = element, level = 0; node && level < 3; node = node.parentElement, level++) {
-      if (node.disabled || node.getAttribute('aria-disabled') === 'true' || /(?:^|[\s_-])disabled(?:$|[\s_-])/i.test(node.className)) return false;
-    }
-    return true;
-  };
-  const nearby = controls.filter(after);
-  const pager = nearby.length ? nearby : controls;
-  const next = pager.filter(enabled).find(element => !element.querySelector('a, button')) ?? pager.find(enabled);
+  const following = bars.filter(after);
+  const items = [...new Set((following.length ? following : bars).flatMap(buttons))];
+  const trail = element => [element, element.parentElement, element.parentElement?.parentElement].filter(node => node && !bars.includes(node) && !node.contains(holder));
+  const enabled = element => trail(element).every(node => !node.disabled && node.getAttribute('aria-disabled') !== 'true' && !/(?:^|[\s_-])disabled(?:$|[\s_-])/i.test(node.className));
+  const current = items.find(element => isNumber(element) && trail(element).some(node => /(?:^|[\s_-])(?:active|current|selected)(?:$|[\s_-])/i.test(node.className) || /^(?:page|true)$/.test(node.getAttribute('aria-current') ?? '')));
+  const page = current ? Number(label(current)) : count?.end ? (count.start - 1) / (count.end - count.start + 1) + 1 : 0;
+  const words = element => [label(element), element.getAttribute('aria-label'), element.title].filter(Boolean).join(' ');
+  const shape = element => trail(element).concat(...element.querySelectorAll('*')).map(node => [node.getAttribute('class'), node.getAttribute('data-icon'), node.getAttribute('href')].join(' ')).join(' ');
+  const last = element => /\blast\b|cuối|>>|»»|⏭/i.test(words(element)) || /double|fast-forward|step-forward|last/i.test(shape(element));
+  const kinds = [
+    element => page > 0 && isNumber(element) && Number(label(element)) === page + 1,
+    element => /\bnext\b|(?:trang )?(?:sau|tiếp)$/i.test(words(element)),
+    element => /^[>›→❯▶]$/.test(label(element)),
+    element => !isNumber(element) && /(?:^|[\s_-])next(?:$|[\s_-])|(?:angle|chevron|arrow|caret)[\w-]*right|right-?(?:arrow|outlined)|navigate_next/i.test(shape(element) + ' ' + label(element)),
+    element => label(element) === '»'
+  ];
+  const next = count?.end && count.end >= count.total ? undefined
+    : kinds.map(kind => items.filter(element => kind(element) && (isNumber(element) || !last(element)))).find(list => list.length)?.find(enabled);
   if (spec.next && next) {
     next.click();
     return {clicked: true};
   }
   return {
-    headers, count: rows.length, busy, empty: empty || count?.total === 0, start: count?.start, end: count?.end, total: count?.total ?? null, more: Boolean(next), pager: controls.length > 0,
+    headers, count: rows.length, busy, watched, empty: empty || count?.total === 0, start: count?.start, end: count?.end, total: count?.total ?? null, more: Boolean(next), address: location.href,
     mark: JSON.stringify([rows.length, rows[0], rows.at(-1), count?.start, count?.total]), rows: spec.rows ? rows : undefined
   };
+}
+
+// Works the report's own "rows per page" list, native or drawn by the page.
+export function growPage() {
+  const visible = element => element.getClientRects().length > 0;
+  const value = element => Number(/^\d{1,5}/.exec(element.textContent.trim())?.[0]);
+  const best = options => options.reduce((most, option) => value(option) > value(most) ? option : most);
+  for (const list of document.querySelectorAll('select')) {
+    const options = [...list.options].filter(option => /^\d{1,5}$/.test(option.textContent.trim()));
+    if (options.length < 2 || options.length < list.options.length - 1 || options.every(option => /^20\d\d$/.test(option.textContent.trim()))) continue;
+    const option = best(options);
+    if (option.selected) return {size: 0};
+    list.value = option.value;
+    list.dispatchEvent(new Event('input', {bubbles: true}));
+    list.dispatchEvent(new Event('change', {bubbles: true}));
+    return {size: value(option)};
+  }
+  const choices = [...document.querySelectorAll('.ant-select-item-option, [role="listbox"] [role="option"]')].filter(option => visible(option) && /^\d{1,5}\b/.test(option.textContent.trim()));
+  if (choices.length > 1) {
+    const option = best(choices);
+    option.click();
+    return {size: value(option)};
+  }
+  const box = document.querySelector('[class*="pagination"] .ant-select-selector, [class*="pagination"] [role="combobox"]');
+  if (!box) return null;
+  box.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));
+  return {opening: true};
+}
+
+// Describes how a report page is built, never what it says, so that a report this
+// extension cannot read can be fixed from one screenshot.
+export function describePage() {
+  const visible = element => element.getClientRects().length > 0;
+  const names = address => { try { const url = new URL(address, location.href); return url.pathname.replace(/\d{3,}/g, '#') + '?' + [...new Set(url.searchParams.keys())].join(','); } catch { return '?'; } };
+  const list = (title, values) => values.length ? title + ' ' + values.join(' ') : '';
+  const buttons = [...document.querySelectorAll('a, button, li, [role="button"]')].filter(element => visible(element) && !element.closest('table, nav[class*="side"], aside') && !element.querySelector('a, button'))
+    .filter(element => /^\d{1,5}$|^[<>«»‹›…. ]+$|^(?:next|prev|previous|first|last|trước|sau|đầu|cuối)$/i.test(element.textContent.trim()) || /pagina|pager|paging/i.test(element.parentElement?.className + ' ' + element.className));
+  const calls = performance.getEntriesByType('resource').filter(entry => ['xmlhttprequest', 'fetch'].includes(entry.initiatorType)).map(entry => names(entry.name));
+  return [location.host.replace(/^.*:/, 'cổng ') + ' ' + names(location.href),
+    list('bảng', [...document.querySelectorAll('table')].slice(0, 6).map(table => table.rows.length + 'x' + (table.rows[0]?.cells.length ?? 0))),
+    list('ô chọn', [...document.querySelectorAll('select')].slice(0, 10).map(box => box.options.length + (box.multiple ? '*' : ''))),
+    list('nút trang', buttons.slice(0, 14).map(element => '[' + (/^[\d<>«»‹›…. ]{1,8}$/.test(element.textContent.trim()) ? element.textContent.trim() : element.tagName.toLowerCase()) +
+      ' ' + String(element.querySelector('i, svg, span')?.getAttribute('class') ?? element.className).slice(0, 40).trim() + ']')),
+    list('gọi', [...new Set(calls)].slice(-5)), window.angular ? 'angular' : '', document.querySelector('[class*="ant-"]') ? 'antd' : ''].filter(Boolean).join(' · ').slice(0, 1200);
 }
 
 // The Daily Interface page has a read-only service that uses the open Hub session.

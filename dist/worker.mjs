@@ -1,3 +1,4 @@
+import {builtDirectory, directoryVersion} from './center-directory.mjs';
 import {regions} from './centers.mjs';
 import {clean, monthLabel, periodInfo, upper, words} from './domain.mjs';
 import {centerBundle, journalWorkbook, periodWorkbook} from './export-files.mjs';
@@ -171,15 +172,25 @@ function mergeDirectory(entries) {
   for (const entry of entries) {
     const known = directory.find(item => upper(item.code) === upper(entry.code));
     if (known) Object.assign(known, Object.fromEntries(fields.filter(field => entry[field]).map(field => [field, entry[field]])));
-    else directory.push(entry);
+    else directory.push({...entry, prefix: entry.prefix || entry.l07.split('.')[1] || ''});
   }
+}
+
+// Puts the site's own center list into this browser once, without touching what is already there.
+async function rememberCenters() {
+  if (await load('directoryVersion') === directoryVersion) return;
+  for (const entry of builtDirectory) {
+    const known = directory.find(item => upper(item.code) === upper(entry.code));
+    if (!known) directory.push({...entry});
+    else for (const field of fields) known[field] ||= entry[field];
+  }
+  await save({directory, directoryVersion});
 }
 
 // The accounting workbook supplies the center list and any source sheet of this period.
 async function importWorkbook(file, progress) {
   const sheets = await readSheets(file, progress);
   const centers = readDirectory(sheets);
-  if (!centers.length) throw Error('File này không có sheet _PML_DATA chứa danh mục center.');
   mergeDirectory(centers);
   const filled = [], skipped = [];
   for (const [slot, kind] of Object.entries(slots)) {
@@ -287,6 +298,7 @@ const readers = {
 const starting = (async () => {
   settings = {...settings, ...await load('settings')};
   directory = await load('directory') ?? [];
+  await rememberCenters();
   await open(settings.period);
   await compute();
 })();

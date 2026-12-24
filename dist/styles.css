@@ -268,7 +268,10 @@ dialog::backdrop { background: #34201cb0; }
 .source-line .button { height: 36px; }
 .source-error, .source-note { grid-column: 1 / -1; font-size: 13px; white-space: pre-line; }
 .source-error { padding: 9px 11px; color: #7d2036; background: #f9e6e6; border-radius: 5px; }
+.source-error summary { width: max-content; margin-top: 6px; cursor: pointer; font-weight: 600; }
+.source-error code { display: block; margin-top: 4px; font-family: inherit; overflow-wrap: anywhere; white-space: normal; user-select: all; }
 .source-note { color: #6f480c; }
+.source-open { display: inline-block; margin-top: 6px; color: var(--blue-ink); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
 .source-progress { display: inline-flex; align-items: center; gap: 7px; color: var(--blue-ink); }
 .source-progress .spinner { width: 12px; height: 12px; }
 .book { display: flex; align-items: center; justify-content: space-between; gap: 14px 20px; padding: 14px 16px; }

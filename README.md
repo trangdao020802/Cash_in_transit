@@ -4,13 +4,13 @@ Web đối soát Payment List, RT01 và hóa đơn bán ra với tiền về tr�
 
 ## Dùng hằng tháng
 
-1. **Nạp dữ liệu**: chọn kỳ, vùng và center, bấm **Lấy Payment List, RT01, CTB**.
-2. Lấy hóa đơn bán ra cho từng tài khoản. Đăng nhập và gõ captcha trên trang thuế; công cụ **Tải HĐ hàng loạt** tự mở, tự quét khoảng một phút rồi trả danh sách về web.
+1. Mở Hub trên một tab, đăng nhập và để tab đó mở. **Nạp dữ liệu**: chọn kỳ, vùng và center, bấm **Lấy Payment List, RT01, CTB**.
+2. Mở trang thuế trên một tab, rồi lấy hóa đơn bán ra cho từng tài khoản. Đăng nhập và gõ captcha trên trang thuế; công cụ **Tải HĐ hàng loạt** tự chạy khoảng một phút rồi trả danh sách về web.
 3. Chọn file RUN112. Web đọc sheet `RUN112`: tiêu đề ở dòng 7, dữ liệu từ dòng 8.
 4. **Ghép BR**: xử lý các dòng cần kiểm tra. **Bút toán 113**: nhập số JV rồi tải file.
 5. **Kết quả**: tải file từng center (ZIP) hoặc file cả kỳ.
 
-Lần đầu cần chọn file `.xlsm` đang dùng ở trang **Nạp dữ liệu** để lấy danh mục center (L07, TK 131, ký hiệu hóa đơn). Center còn thiếu thì bổ sung ở trang **Center**. Mọi nguồn lấy từ web cũng nhận file xuất tay.
+Danh mục center (L07, TK 131, ký hiệu hóa đơn, business) của 40 center đã ghi sẵn trong `dist/center-directory.mjs`, không cần nạp. Khi danh mục đổi, bấm **Cập nhật từ file** ở trang **Nạp dữ liệu** và chọn file Center (các cột `center`, `l07`, `ký hiệu hóa đơn`, `tk 131`, `business`) hoặc workbook, hoặc sửa ở trang **Center**; trình duyệt nhớ phần đã sửa. Mọi nguồn lấy từ web cũng nhận file xuất tay.
 
 ## Nguồn
 
@@ -24,9 +24,14 @@ Lần đầu cần chọn file `.xlsm` đang dùng ở trang **Nạp dữ liệu
 
 ## Tiện ích
 
-Việc lấy dữ liệu từ web cần tiện ích **ZHN · Kết nối Hub** bản 2.1.0. Tải và cài theo hướng dẫn ở trang **Nạp dữ liệu**; ai đang dùng bản cũ phải gỡ và cài lại. Tiện ích đọc trang bằng phiên đăng nhập sẵn có của trình duyệt, không lưu và không gửi mật khẩu.
+Việc lấy dữ liệu từ web cần tiện ích **ZHN · Kết nối Hub** bản 2.2.0. Tải và cài theo hướng dẫn ở trang **Nạp dữ liệu**; ai đang dùng bản cũ phải gỡ và cài lại. Tiện ích đọc trang bằng phiên đăng nhập sẵn có của trình duyệt, không lưu và không gửi mật khẩu.
 
-Payment List: tiện ích tự chọn Region, Center, cỡ trang rồi bấm Search, vì Hub không nhận Region từ địa chỉ. Nếu không chọn được, tab Hub được mở ra để người dùng chọn và bấm Search, phần còn lại tự chạy.
+Tiện ích không tạo tab nào. Báo cáo Hub được mở trong một khung ẩn của tab Hub đang mở, đọc xong thì gỡ khung; trang trên tab đó giữ nguyên. Chưa có tab Hub hoặc phiên đã hết thì web nhắc mở hoặc đăng nhập rồi tự lấy tiếp.
+
+- **Center**: tiện ích đọc mã của từng center trong bộ lọc Payment List, rồi ghi đúng các center đã chọn lên địa chỉ: `region=1&centers=87_66_…`. Sau khi tải, web đối chiếu cột Center code với danh sách đã chọn.
+- **Đủ dòng**: trang đầu cho biết tổng số dòng, sau đó báo cáo được tải lại một lần với `ps=<tổng số dòng>`. Hub không nhận thì lật từng trang. Số dòng đọc được khác tổng số Hub báo thì web không nạp.
+- **RT01**: dùng cùng mã center và thử các tên tham số cỡ trang thường gặp. Trang không lọc theo center thì web tải cả vùng rồi giữ center đã chọn.
+- Khi lỗi, mục **Chi tiết kỹ thuật** mô tả cấu tạo trang (số bảng, nút trang, tên tham số), không có dữ liệu khách hàng.
 
 `integration/hub-extension/tai-hd-hang-loat.js` là nguyên văn công cụ "Tải HĐ hàng loạt" 1.12.0 của [Quản trị tử tế](https://quantritute.com/tools/xu-ly-hoa-don/). Công cụ chỉ gọi trang thuế, nghỉ 5 giây giữa các lần tra và không tự đọc captcha.
 
@@ -48,7 +53,8 @@ Web dùng Aptos Narrow có sẵn trên máy; font này của Microsoft nên khô
 | `sources.mjs`, `workbook.mjs` | Đọc và kiểm tra từng nguồn |
 | `reconcile.mjs`, `reports.mjs` | Ghép BR, 113; CHECK, TOTAL_PUB, bút toán |
 | `export-files.mjs`, `xlsx-export.mjs` | Lập file Excel |
-| `centers.mjs`, `domain.mjs`, `hub-protocol.mjs` | Danh sách center, quy tắc nền, địa chỉ và bộ lọc của các trang nguồn |
+| `centers.mjs`, `center-directory.mjs` | Center của từng vùng; L07, TK 131, ký hiệu và business của từng center |
+| `domain.mjs`, `hub-protocol.mjs` | Quy tắc nền; địa chỉ và bộ lọc của các trang nguồn |
 
 Web là file tĩnh, không cần build. Chạy tại máy:
 

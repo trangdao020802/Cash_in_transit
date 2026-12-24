@@ -3,7 +3,7 @@ import {clean, periodInfo, serialOf} from './domain.mjs';
 import {hdColumns} from './sources.mjs';
 
 export const hubChannel = 'zhn-hub/v2';
-export const hubVersion = '2.1.0';
+export const hubVersion = '2.2.0';
 export const hubMatch = 'https://hub24.apollo.vn/*';
 export const hubOrigin = 'https://hub24.apollo.vn:7777';
 export const retailOrigin = 'https://hub24.apollo.vn:3333';
@@ -15,9 +15,16 @@ export const sunColumns = Object.freeze(['REFERENCE', 'T_DATE', 'ACCOUNT_CODE', 
 export const northRegionId = '1';
 // BRs received in the first days of the next month can settle invoices of this period.
 export const lateDays = 5;
-export const maxRows = 20000;
+export const maxRows = 60000;
 
 export const taxOrigin = 'https://hoadondientu.gdt.gov.vn';
+// The extension never opens a tab; the site offers these links when a page is needed.
+export const openPages = Object.freeze({
+  hub: {label: 'Mở Hub', url: hubOrigin + '/'},
+  pml: {label: 'Mở Payment List', url: hubOrigin + paymentPath},
+  retail: {label: 'Mở RT01', url: retailOrigin + retailPath},
+  tax: {label: 'Mở trang thuế', url: taxOrigin + '/'}
+});
 
 const iso = serial => new Date((serial - 25569) * 86400000).toISOString().slice(0, 10);
 
@@ -33,6 +40,7 @@ export function hubJob(job) {
   return {...base, region: job.region, centers: centerScope(job.region, Array.isArray(job.centers) ? job.centers : [])};
 }
 
+// Centers go into a Hub address as IDs joined by "_", and `ps` is the number of rows on a page.
 export function paymentUrl(job, regionId, centerIds, size, page = 1) {
   const params = new URLSearchParams({fromDate: job.from, toDate: job.to, region: regionId});
   if (centerIds.length) params.set('centers', centerIds.join('_'));
@@ -41,8 +49,15 @@ export function paymentUrl(job, regionId, centerIds, size, page = 1) {
   return hubOrigin + paymentPath + '?' + params;
 }
 
-export const retailUrl = (job, regionId) => retailOrigin + retailPath + '?' +
-  new URLSearchParams({regionId, fromDate: job.from, toDate: job.to, isFree: 'false'});
+// RT01 is another application, so the size and page are written under every usual name.
+export const retailSizes = Object.freeze(['ps', 'pageSize', 'size', 'limit']);
+export function retailUrl(job, regionId, centerIds = [], size = 0, page = 1, sizes = retailSizes) {
+  const params = new URLSearchParams({regionId, fromDate: job.from, toDate: job.to, isFree: 'false'});
+  if (centerIds.length) params.set('centers', centerIds.join('_'));
+  if (size) for (const name of sizes) params.set(name, size);
+  if (page > 1) for (const name of ['p', 'page']) params.set(name, page);
+  return retailOrigin + retailPath + '?' + params;
+}
 
 export function sunRanges(job, today) {
   const {end: next} = periodInfo(job.period);

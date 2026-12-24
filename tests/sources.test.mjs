@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {builtDirectory} from '../dist/center-directory.mjs';
+import {regions} from '../dist/centers.mjs';
 import {mergeInvoices, readDirectory} from '../dist/sources.mjs';
 import {readSheets} from '../dist/workbook.mjs';
 import {workbook} from '../dist/xlsx-export.mjs';
@@ -90,4 +92,22 @@ test('đọc lại file Excel do web xuất và danh mục center', async () => 
   assert.deepEqual(readDirectory(sheets), [{code: 'HN5.NVL', series: 'C26TVL', account: '131NVL01', l07: 'HN0005.NVL', prefix: 'NVL', alias: '', business: 'AHN'}]);
   const [csv] = await readSheets(new File(['a;b\n"x;1";2\n'], 'mau.csv'));
   assert.deepEqual(csv.rows.map(row => row.cells), [['a', 'b'], ['x;1', '2']]);
+});
+
+test('danh mục center đọc được từ file Center năm cột và không nhận center ghi hai lần', () => {
+  const file = (...lines) => [{name: 'Sheet1', rows: [['l07', 'ký hiệu hóa đơn', 'BUSSINESS', 'tk 131', 'center', null], ...lines].map((cells, index) => ({no: index + 1, cells}))}];
+  const line = ['HN0005.NVL', 'C26TVL', 'AHN', '131NVL01', 'HN5.NVL', null];
+  assert.deepEqual(readDirectory(file(line, [null, null, null, null, null, null])), [{code: 'HN5.NVL', series: 'C26TVL', account: '131NVL01', l07: 'HN0005.NVL', prefix: '', alias: '', business: 'AHN'}]);
+  assert.throws(() => readDirectory(file(line, line)), /HN5\.NVL hai lần/);
+  assert.throws(() => readDirectory([{name: 'Sheet1', rows: [{no: 1, cells: ['center', 'l07']}, {no: 2, cells: ['HN5.NVL', 'HN0005.NVL']}]}]), /Cần các cột center, l07/);
+});
+
+test('danh mục ghi sẵn trong web: mỗi center một dòng, đủ L07, TK 131, business và mã VN_DESC2', () => {
+  assert.equal(new Set(builtDirectory.map(center => center.code)).size, builtDirectory.length);
+  assert.equal(new Set(builtDirectory.map(center => center.l07)).size, builtDirectory.length);
+  for (const center of builtDirectory) {
+    assert.ok(regions.nationwide.centers.includes(center.code), center.code);
+    assert.ok(center.l07 && center.account && center.business && center.prefix, center.code);
+  }
+  assert.equal(builtDirectory.filter(center => center.series).length, 30);
 });

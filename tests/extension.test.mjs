@@ -3,18 +3,23 @@ import {after, before, test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {readSource} from '../dist/sources.mjs';
+import {readTable} from '../integration/hub-extension/pages.js';
 import {readSheets} from '../dist/workbook.mjs';
 import {available, hurry, openBrowser, site} from './browser.mjs';
+import {regions} from '../dist/centers.mjs';
 import {day} from './fixtures.mjs';
 import {mockWeb} from './mock-web.mjs';
 
 const skip = available ? false : 'Máy này không có Playwright.';
-let web, context;
+const home = 'https://hub24.apollo.vn:7777/home';
+let web, context, hubTab;
 
 before(async () => {
   if (skip) return;
   web = await mockWeb();
   context = await openBrowser(web.args);
+  hubTab = await context.newPage();
+  await hubTab.goto(home);
 });
 after(async () => {
   await context?.close();
@@ -49,32 +54,69 @@ const hub = {period: '2026-10', region: 'north', centers: ['HN5.NVL', 'HN7.VQ']}
 const wantedPayments = () => web.data.payments.filter(row => row.branch.center !== 'TH01.TPU');
 const total = rows => rows.reduce((sum, row) => sum + row.amount, 0);
 
-for (const [mode, name] of [['address', 'Hub ghi bộ lọc lên địa chỉ và giới hạn cỡ trang'], ['form', 'Hub giữ nguyên địa chỉ và lật từng trang']]) {
-  test('Payment List tự chọn Region, Center rồi lấy đủ dòng khi ' + name, {skip, timeout: 60000}, async () => {
+const centerIds = codes => codes.map(code => 100 + regions.nationwide.centers.indexOf(code)).join('_');
+const asked = path => web.requests.map(url => new URL(url)).filter(url => url.pathname === path);
+
+// Runs a pull and checks what every report must respect: no tab is created, and the
+// user's Hub tab keeps its page with nothing left behind.
+async function quietly(page, job) {
+  const created = [], note = tab => created.push(tab.url());
+  web.requests.length = 0;
+  context.on('page', note);
+  const result = await pull(page, job);
+  context.off('page', note);
+  assert.deepEqual(created, []);
+  assert.equal(hubTab.url(), home);
+  await hubTab.waitForFunction(() => !document.querySelector('iframe'), null, {timeout: 3000});
+  return result;
+}
+
+const modes = {
+  address: 'Hub nhận bộ lọc và số dòng trên địa chỉ', capped: 'Hub giới hạn số dòng mỗi trang', form: 'Hub bỏ qua địa chỉ, chỉ nhận bộ lọc trên trang'
+};
+for (const [mode, name] of Object.entries(modes)) {
+  test('Payment List lấy đủ dòng của đúng center đã chọn khi ' + name, {skip, timeout: 120000}, async () => {
     web.payment = mode;
     const page = await openSite();
-    const result = await pull(page, {...hub, source: 'pml'});
+    const result = await quietly(page, {...hub, source: 'pml'});
     assert.equal(result.type, 'done', result.message);
     const source = read('pml', result), expected = wantedPayments();
     assert.equal(source.rows.length, expected.length);
     assert.ok(expected.length > 40);
     assert.equal(total(source.rows), total(expected));
+    assert.deepEqual([...new Set(source.rows.map(row => row.center))].sort(), hub.centers);
     assert.deepEqual(result.notes, []);
     assert.equal(result.events.some(event => event.type === 'login'), false);
-    assert.equal(context.pages().filter(tab => tab.url().includes('hub24')).length, 0);
+    if (mode === 'address') {
+      const [, probe, whole, ...more] = asked('/report/paymentlist').map(url => Object.fromEntries(url.searchParams));
+      const filter = {fromDate: '2026-10-01', toDate: '2026-10-31', region: '1', centers: centerIds(hub.centers)};
+      assert.deepEqual([probe, whole, more.length], [{...filter, ps: '50'}, undefined, 0].slice(0, expected.length > 50 ? 1 : 3));
+    }
     await page.close();
   });
 }
 
-test('Payment List chờ người dùng chọn khi không tự chọn được Region', {skip, timeout: 120000}, async () => {
+test('Payment List hơn một trang được tải lại một lần với đúng tổng số dòng', {skip, timeout: 60000}, async () => {
+  web.payment = 'address';
+  const page = await openSite();
+  const result = await quietly(page, {...hub, source: 'pml', centers: [...hub.centers, 'TH01.TPU', 'HN2.TH']});
+  assert.equal(result.type, 'done', result.message);
+  assert.equal(result.rows.length, web.data.payments.length);
+  assert.ok(result.rows.length > 50);
+  assert.deepEqual(asked('/report/paymentlist').slice(-2).map(url => url.searchParams.get('ps')), ['50', String(web.data.payments.length)]);
+  assert.deepEqual(result.notes, ['Center không có dòng nào trong kỳ: HN2.TH.']);
+  await page.close();
+});
+
+test('Payment List đọc tab Hub của người dùng khi không tự chọn được Region', {skip, timeout: 150000}, async () => {
   web.payment = 'manual';
   const page = await openSite();
-  const opened = context.waitForEvent('page');
   const running = pull(page, {...hub, source: 'pml'});
-  const report = await opened;
-  await page.waitForFunction(() => window.asked?.includes('chọn Region North'), null, {timeout: 90000});
+  await page.waitForFunction(() => window.asked?.includes('chọn Region North'), null, {timeout: 100000});
+  const report = await context.newPage();
+  await report.goto('https://hub24.apollo.vn:7777/report/paymentlist?fromDate=2026-10-01&toDate=2026-10-31');
   await report.click('#region li:nth-child(2)');
-  await report.selectOption('#size', '50');
+  await report.selectOption('#size', '20');
   await report.click('#search');
   const result = await running;
   assert.equal(result.type, 'done', result.message);
@@ -83,14 +125,82 @@ test('Payment List chờ người dùng chọn khi không tự chọn được R
   await page.close();
 });
 
-test('RT01 lấy bảng số 2 qua mọi trang dù tiêu đề hai tầng, có dòng tổng và ô gộp', {skip, timeout: 60000}, async () => {
+const wantedSales = () => web.data.sales.filter(row => row.branch.center !== 'TH01.TPU');
+test('RT01 lấy bảng số 2 đủ dòng của đúng center đã chọn dù tiêu đề hai tầng, có dòng tổng và ô gộp', {skip, timeout: 60000}, async () => {
+  web.retail = 'address';
   const page = await openSite();
-  const result = await pull(page, {...hub, source: 'retail'});
+  const result = await quietly(page, {...hub, source: 'retail'});
   assert.equal(result.type, 'done', result.message);
-  assert.deepEqual([result.headers.length, result.rows.length], [16, web.data.sales.length]);
+  const expected = wantedSales();
+  assert.deepEqual([result.headers.length, result.rows.length, result.notes], [16, expected.length, []]);
   const source = read('retail', result);
-  assert.equal(total(source.rows), total(web.data.sales));
-  assert.deepEqual([...new Set(source.rows.map(row => row.invoice))].length, new Set(web.data.sales.map(row => row.number)).size);
+  assert.equal(total(source.rows), total(expected));
+  assert.equal(new Set(source.rows.map(row => row.invoice + row.center)).size, expected.length / 2);
+  const sizes = asked('/retailreport/book-gift-pt-fee').map(url => [url.searchParams.get('centers'), url.searchParams.get('pageSize')]);
+  assert.deepEqual(sizes, [[centerIds(hub.centers), null], [centerIds(hub.centers), String(expected.length)]]);
+  await page.close();
+});
+
+for (const [mode, name, notes] of [['plain', 'trang bỏ qua center và số dòng trên địa chỉ', 1], ['first', 'trang chỉ nhận một center', 1]]) {
+  test('RT01 vẫn đủ dòng khi ' + name, {skip, timeout: 120000}, async () => {
+    web.retail = mode;
+    const page = await openSite();
+    const result = await quietly(page, {...hub, source: 'retail'});
+    web.retail = 'address';
+    assert.equal(result.type, 'done', result.message);
+    assert.equal(result.rows.length, web.data.sales.length);
+    assert.equal(result.notes.length, notes);
+    assert.match(result.notes[0], /chỉ giữ center đã chọn/);
+    await page.close();
+  });
+}
+
+test('RT01 không cho đọc nền thì đọc trên tab RT01 người dùng mở, rồi trả tab về chỗ cũ', {skip, timeout: 60000}, async () => {
+  web.framed = false;
+  const page = await openSite();
+  const running = pull(page, {...hub, source: 'retail'});
+  await page.waitForFunction(() => window.asked?.includes('Mở RT01 trên một tab'), null, {timeout: 20000});
+  const report = await context.newPage(), address = 'https://hub24.apollo.vn:3333/retailreport/book-gift-pt-fee';
+  await report.goto(address);
+  const result = await running;
+  web.framed = true;
+  assert.equal(result.type, 'done', result.message);
+  assert.equal(result.rows.length, wantedSales().length);
+  await report.waitForURL(address);
+  await report.close();
+  await page.close();
+});
+
+test('chưa có tab Hub, rồi phiên hết hạn: chờ người dùng mở và đăng nhập, không tự tạo tab', {skip, timeout: 60000}, async () => {
+  web.payment = 'address';
+  const page = await openSite();
+  await hubTab.goto('about:blank');
+  web.signedIn = false;
+  const created = [], note = tab => created.push(tab);
+  context.on('page', note);
+  const running = pull(page, {...hub, source: 'pml'});
+  await page.waitForFunction(() => window.asked?.includes('Mở Hub và đăng nhập'));
+  await hubTab.goto('https://hub24.apollo.vn:7777/');
+  await page.waitForFunction(() => window.asked?.includes('Đăng nhập lại trên tab Hub'), null, {timeout: 20000});
+  await hubTab.click('#in');
+  const result = await running;
+  context.off('page', note);
+  web.signedIn = true;
+  assert.equal(result.type, 'done', result.message);
+  assert.equal(result.events.find(event => event.type === 'login').open, 'hub');
+  assert.equal(result.rows.length, wantedPayments().length);
+  assert.deepEqual([created.length, hubTab.url()], [0, home]);
+  await page.close();
+});
+
+test('báo lỗi kèm mô tả trang, không kèm dữ liệu khách hàng', {skip, timeout: 60000}, async () => {
+  web.payment = 'address';
+  const page = await openSite();
+  const result = await quietly(page, {...hub, source: 'pml', period: '2026-09'});
+  assert.equal(result.type, 'error');
+  assert.match(result.message, /không có dòng nào cho Region North và 2 center/);
+  assert.match(result.detail, /report\/paymentlist\?fromDate,toDate,region,ps · bảng /);
+  assert.ok(!web.data.payments.some(row => result.detail.includes(row.student)));
   await page.close();
 });
 
@@ -106,12 +216,33 @@ test('tiện ích bị Chrome dừng giữa chừng thì tự lấy lại từ �
   assert.equal(result.type, 'done', result.message);
   assert.equal(result.events.filter(event => event.type === 'started').length, 2);
   assert.equal(result.rows.length, wantedPayments().length);
+  await hubTab.waitForFunction(() => !document.querySelector('iframe'));
+  await page.close();
+});
+
+test('nhận đúng nút sang trang dù trang vẽ kiểu nào', {skip, timeout: 30000}, async () => {
+  const page = await openSite();
+  const next = async (pager, count = 'Showing 1 to 2 of 9 entries') => {
+    await page.setContent('<nav><ul><li><a href="#">Báo cáo <i class="fa fa-angle-right"></i></a></li></ul></nav><table><thead><tr><th>Code</th></tr></thead><tbody><tr><td>A</td></tr><tr><td>B</td></tr></tbody></table><p>' + count + '</p>' + pager);
+    await page.evaluate(() => document.addEventListener('click', event => { event.preventDefault(); document.title = event.target.closest('[id]')?.id ?? 'sai'; }));
+    const {clicked} = await page.evaluate(readTable, {path: '/hub-protocol.mjs', query: {}, anchor: ['code'], keys: ['code'], next: true});
+    return clicked ? page.title() : null;
+  };
+  const item = (text, id, name = '') => '<li class="' + name + '"><a href="#" id="' + id + '">' + text + '</a></li>';
+  assert.equal(await next('<ul>' + item('1', 'one', 'active') + item('2', 'two') + item('3', 'three') + '</ul>'), 'two');
+  assert.equal(await next('<ul>' + item('1', 'one') + item('2', 'two') + '</ul>'), 'two');
+  assert.equal(await next('<ul class="pagination">' + item('«', 'first', 'disabled') + item('‹', 'back', 'disabled') + item('›', 'next') + item('»', 'last') + '</ul>'), 'next');
+  assert.equal(await next('<div class="dataTables_paginate"><a id="prev" class="disabled">Trước</a><a id="after">Sau</a></div>'), 'after');
+  assert.equal(await next('<div class="pager"><button id="back"><i class="fa fa-angle-left"></i></button><button id="next"><i class="fa fa-angle-right"></i></button><button id="end"><i class="fa fa-angle-double-right"></i></button></div>'), 'next');
+  assert.equal(await next('<ul class="ant-pagination"><li id="item" class="ant-pagination-item-active"><a>1</a></li><li id="after" class="ant-pagination-next"><button><svg data-icon="right"></svg></button></li></ul>'), 'after');
+  assert.equal(await next('<ul>' + item('1', 'one') + item('5', 'five', 'active') + item('&gt;', 'next', 'disabled') + '</ul>', 'Showing 9 to 9 of 9 entries'), null);
+  assert.equal(await next(''), null);
   await page.close();
 });
 
 test('CTB lấy cả AHN và ATH', {skip, timeout: 60000}, async () => {
   const page = await openSite();
-  const result = await pull(page, {...hub, source: 'ctb'});
+  const result = await quietly(page, {...hub, source: 'ctb'});
   assert.equal(result.type, 'done', result.message);
   const source = read('ctb', result);
   assert.equal(source.rows.length, web.data.ledger.length);
@@ -129,9 +260,11 @@ test('hóa đơn bán ra lấy bằng công cụ Tải HĐ hàng loạt, lần l
   };
   web.data.invoices.filter((row, index) => index % 10 === 0).forEach(row => { row.till = true; });
   web.captcha = 'ab12';
-  const portalReady = context.waitForEvent('page');
   const first = pull(page, {source: 'hd', period: '2026-10'});
-  const portal = await portalReady;
+  await page.waitForFunction(() => window.asked?.includes('Mở trang thuế và đăng nhập'));
+  const portal = await context.newPage();
+  await portal.goto('https://hoadondientu.gdt.gov.vn/');
+  await page.waitForFunction(() => window.asked?.includes('captcha'));
   await signIn(portal, '0101000001');
   await hurry(portal);
   // The portal asks for a captcha before it lists cash-register invoices; the user types it into the tool.
