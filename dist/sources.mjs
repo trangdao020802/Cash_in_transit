@@ -1,0 +1,249 @@
+import {
+  clean, dateText, invoiceNumber, invoiceText, isSharedSeries, parseAmount, parseDate, periodInfo, sameAmount, serialOf, sharedCenter,
+  upper, words
+} from './domain.mjs';
+
+export const pmlColumns = Object.freeze(['No.', 'Center name', 'Center code', 'Payment code', 'Contract No', 'Payment type',
+  'Contract type name', 'Contract business type', 'Status E-invoice', 'Full status', 'Installment form', 'Telesale', 'EC', 'Created by',
+  'Invoice date', 'VAT Invoice No.', 'Learner ID', 'Student ID', 'Student Name', 'Source', 'Sub-Source', 'Company Name', 'Tax code',
+  'Group KOC', 'KOC', 'Course Fee', 'Hour/week', 'Package', 'Amount before discount', 'Discount amount', 'Giftcode Amount',
+  'Final payment invoice amount', 'Total hour of contract', 'Method', 'Bank for Installment', 'Installment Month', 'Card Type Bank',
+  'Card Type', 'Card Fee', 'Installment Fee', 'Giftcode No', 'Voucher Description', 'Discount apply', 'Note', 'Invoice cancel reason',
+  'Package before discount', 'Package after discount', 'Gift month', 'Package total', 'Seller email', 'Virtual Account']);
+export const retailColumns = Object.freeze(['Center code', 'Center name', 'Student code', 'Student name', 'Order code', 'E-invoice',
+  'Payment date', 'Status', 'Created by', 'Product code', 'Product name', 'Quantity', 'Price', 'Amount', 'Payment method']);
+export const hdColumns = Object.freeze(['STT', 'Mẫu số', 'Ký hiệu', 'Số hóa đơn', 'Trạng thái HĐ', 'Ngày hóa đơn', 'Ngày phát hành',
+  'Trạng thái gửi cơ quan thuế', 'Mã cơ quan thuế', 'Tên công ty', 'Tên khách hàng (Tên đơn vị)', 'Tên người mua hàng',
+  'Mã số thuế khách hàng', 'Tổng tiền trước thuế', 'Tổng tiền thuế', 'Tổng tiền hóa đơn']);
+
+// Each entry is [zero-based column, accepted headers, optional].
+const layouts = {
+  pml: {label: 'Payment List', columns: pmlColumns, scan: 300, fields: [
+    [2, 'center code'], [5, 'payment type'], [14, 'invoice date'], [15, 'vat invoice no|vat invoice number'], [18, 'student name'],
+    [24, 'koc'], [31, 'final payment invoice amount|final payment amount invoice'], [33, 'method|payment method'], [36, 'card type bank']
+  ]},
+  retail: {label: 'RT01', columns: retailColumns, scan: Infinity, fields: retailColumns.map((name, index) =>
+    [index, name === 'Created by' ? 'created by|create by' : words(name), [1, 2, 8, 10].includes(index)])},
+  hd: {label: 'Hóa đơn bán ra', columns: hdColumns, scan: 300, fields: [
+    [2, 'ky hieu|ky hieu hoa don'], [3, 'so hoa don|so hd|e invoice'], [4, 'trang thai hd|trang thai hoa don|trang thai'],
+    [5, 'ngay hoa don|ngay hd'], [15, 'tong tien hoa don|tong tien'], [6, 'ngay phat hanh', true],
+    [10, 'ten khach hang ten don vi|ten khach hang|ten don vi', true], [11, 'ten nguoi mua hang|ten nguoi mua', true],
+    [9, 'ten cong ty', true]
+  ]},
+  gl: {label: 'RUN112', columns: ['Transaction Reference', 'Transaction Date', 'Account Code', 'Description', 'Base Amount',
+    'Debit/Credit', 'L07', 'L08'], scan: 30, fields: [
+    [0, 'transaction reference|trans reference|reference'], [1, 'transaction date|trans date'], [2, 'account code|acc code|account'],
+    [3, 'description|main description'], [4, 'base amount'], [5, 'debit credit|d c'], [6, 'l07|l7|l 07|l 7'], [7, 'l08|l8|l 08|l 8']
+  ]},
+  ctb: {label: 'CTB', columns: ['REFERENCE', 'VN_DESC2', 'L07', 'D_C', 'T_DATE', 'L10', 'ACC CODE'], scan: 30, fields: [
+    [0, 'reference|transaction reference'], [1, 'vn desc2|vn desc 2'], [2, 'l07|l7|l 07|l 7'], [3, 'd c|debit credit', true],
+    [4, 't date|transaction date', true], [5, 'l10|l 10', true], [6, 'acc code|account code', true]
+  ]}
+};
+
+export const sourceKinds = Object.freeze(Object.keys(layouts));
+export const sourceLabel = kind => layouts[kind]?.label ?? 'Danh mục center';
+
+function matchHeader(layout, cells) {
+  const heads = Array.from(cells, value => typeof value === 'string' ? words(value) : '');
+  const map = Array(layout.columns.length).fill(-1);
+  const missing = [];
+  let score = 0;
+  for (const [column, names, optional] of layout.fields) {
+    const accepted = names.split('|');
+    map[column] = heads.findIndex(name => accepted.includes(name));
+    if (map[column] >= 0) score += optional ? 0 : 1;
+    else if (!optional) missing.push(layout.columns[column]);
+  }
+  if (!missing.length) {
+    const used = new Set(map);
+    layout.columns.forEach((name, column) => {
+      if (map[column] < 0) map[column] = heads.findIndex((head, index) => head === words(name) && !used.has(index));
+    });
+  }
+  return {map, missing, score};
+}
+
+function findTable(kind, rows) {
+  const layout = layouts[kind];
+  let best = {score: 0, missing: []};
+  for (let index = 0; index < rows.length && rows[index].no <= layout.scan; index++) {
+    const match = matchHeader(layout, rows[index].cells);
+    if (!match.missing.length) return {index, map: match.map};
+    if (match.score > best.score) best = {...match, no: rows[index].no};
+  }
+  return {best};
+}
+
+const sameKind = {pml: 'pml', retail: 'retail', hd: 'hd', ctb: 'ctb', run112: 'gl'};
+
+export function locateSource(kind, sheets) {
+  const named = sheets.filter(sheet => sameKind[words(sheet.name)] === kind);
+  let hint = null;
+  for (const sheet of named.length ? named : sheets) {
+    const found = findTable(kind, sheet.rows);
+    if (found.map) return {sheet, ...found};
+    if (!hint || found.best.score > hint.score) hint = {...found.best, sheet: sheet.name};
+  }
+  return {hint};
+}
+
+function monthFirst(values, info, fallback) {
+  const texts = values.filter(value => typeof value === 'string' && clean(value));
+  const fits = order => texts.every(value => info.has(parseDate(value, order)));
+  return !fits(fallback) && fits(!fallback) ? !fallback : fallback;
+}
+
+function packedDate(value) {
+  const digits = clean(value);
+  if (!/^\d{7,8}$/.test(digits)) return parseDate(value);
+  const full = digits.padStart(8, '0');
+  return serialOf(Number(full.slice(4)), Number(full.slice(2, 4)), Number(full.slice(0, 2)));
+}
+
+class Issues {
+  constructor(label, sheet) {
+    this.label = label;
+    this.sheet = sheet;
+    this.lines = [];
+  }
+  add(no, field, value, reason) {
+    this.lines.push('Dòng ' + no + ' · ' + field + ' = ' + (clean(value).slice(0, 60) || '(trống)') + ' · ' + reason);
+  }
+  stop() {
+    if (!this.lines.length) return;
+    const rest = this.lines.length - 5;
+    throw Error(this.label + ' · sheet ' + this.sheet + ' có ' + this.lines.length + ' dòng cần sửa.\n' +
+      this.lines.slice(0, 5).join('\n') + (rest > 0 ? '\nCòn ' + rest + ' dòng khác.' : ''));
+  }
+}
+
+function dateIssue(serial, info) {
+  return serial ? 'ngày ' + dateText(serial) + ' nằm ngoài kỳ ' + info.label : 'ngày trống hoặc không hợp lệ';
+}
+
+const builders = {
+  pml(lines, info, issues) {
+    const used = lines.filter(({cells}) => clean(cells[2]) && (clean(cells[14]) || clean(cells[31])));
+    const order = monthFirst(used.map(line => line.cells[14]), info, false);
+    return used.map(({no, cells}) => {
+      const date = parseDate(cells[14], order);
+      const amount = parseAmount(cells[31]);
+      if (!info.has(date)) issues.add(no, pmlColumns[14], cells[14], dateIssue(date, info));
+      if (amount === null) issues.add(no, pmlColumns[31], cells[31], 'số tiền không hợp lệ');
+      cells[14] = date;
+      cells[31] = amount;
+      return {no, raw: cells, center: clean(cells[2]), type: clean(cells[5]), date, invoice: invoiceNumber(cells[15]),
+        student: clean(cells[18]), koc: clean(cells[24]), amount, method: clean(cells[33]), bank: clean(cells[36])};
+    });
+  },
+  retail(lines, info, issues) {
+    const used = lines.filter(({cells}) => clean(cells[0]) && clean(cells[5]));
+    const order = monthFirst(used.map(line => line.cells[6]), info, true);
+    return used.map(({no, cells}) => {
+      const date = parseDate(cells[6], order);
+      const amount = parseAmount(cells[13]);
+      const invoice = invoiceNumber(cells[5]);
+      if (!info.has(date)) issues.add(no, retailColumns[6], cells[6], dateIssue(date, info));
+      if (amount === null) issues.add(no, retailColumns[13], cells[13], 'số tiền không hợp lệ');
+      if (invoice > 0 && /^\d+$/.test(clean(cells[5]))) cells[5] = invoiceText(invoice);
+      cells[6] = date;
+      cells[13] = amount;
+      return {no, raw: cells, center: clean(cells[0]), student: clean(cells[3]), order: clean(cells[4]), invoice, date, amount,
+        method: clean(cells[14])};
+    });
+  },
+  hd(lines, info, issues, map) {
+    if (map[10] < 0 && map[11] < 0) throw Error('Hóa đơn bán ra thiếu cột Tên người mua hàng hoặc Tên khách hàng.');
+    const used = lines.filter(({cells}) => /^C\d\d[^\s]{3}$/.test(upper(cells[2])));
+    if (map[9] < 0 && used.some(({cells}) => isSharedSeries(cells[2]))) {
+      throw Error('Hóa đơn bán ra cần cột Tên công ty để phân biệt ký hiệu C26TTP của Thanh Hóa và HN18.VTP.');
+    }
+    const order = monthFirst(used.map(line => line.cells[5]), info, false);
+    return used.map(({no, cells}) => {
+      const date = parseDate(cells[5], order);
+      const total = parseAmount(cells[15]);
+      if (!info.has(date)) issues.add(no, hdColumns[5], cells[5], dateIssue(date, info));
+      if (total === null) issues.add(no, hdColumns[15], cells[15], 'số tiền không hợp lệ');
+      cells[5] = date;
+      cells[6] = parseDate(cells[6], order);
+      cells[15] = total;
+      return {no, raw: cells, form: clean(cells[1]).split('/')[0], series: upper(cells[2]), number: invoiceNumber(cells[3]),
+        status: clean(cells[4]), date, company: clean(cells[9]), customer: clean(cells[10]), buyer: clean(cells[11]), total};
+    });
+  },
+  gl(lines, info, issues, map, meta) {
+    const rows = [];
+    for (const {no, cells} of lines) {
+      const date = parseDate(cells[1]);
+      if (!date) continue;
+      if (info.has(date)) meta.inPeriod = (meta.inPeriod ?? 0) + 1;
+      const [ref, , account, description, base, side, l07, l08] = cells.map(clean);
+      if (date < info.start || !/br/i.test(ref) || !account.includes('112') || upper(side) !== 'D' || upper(l08) !== 'TUIT01' ||
+          !/tuition/i.test(description)) continue;
+      const amount = parseAmount(cells[4]);
+      if (amount === null) issues.add(no, 'Base Amount', base, 'số tiền không hợp lệ');
+      rows.push({no, ref, date, account, description, amount, l07: upper(l07)});
+    }
+    return rows;
+  },
+  ctb(lines) {
+    return lines.filter(({cells}) => /br/i.test(clean(cells[0]))).map(({no, cells}) => ({
+      no, ref: clean(cells[0]), token: upper(cells[1]), l07: upper(cells[2]), side: upper(cells[3]).slice(0, 1),
+      date: packedDate(cells[4]), business: upper(cells[5]), account: upper(cells[6])
+    }));
+  }
+};
+
+export function readSource(kind, sheets, period, name) {
+  const layout = layouts[kind];
+  const info = periodInfo(period);
+  const {sheet, index, map, hint} = locateSource(kind, sheets);
+  if (!sheet) {
+    const detail = hint?.missing?.length ? ' Sheet ' + hint.sheet + ', dòng ' + hint.no + ' thiếu cột ' + hint.missing.join(', ') + '.' : '';
+    throw Error('Không tìm thấy bảng ' + layout.label + '.' + detail);
+  }
+  const lines = sheet.rows.slice(index + 1).map(({no, cells}) => ({no, cells: map.map(column => column < 0 ? '' : cells[column] ?? '')}));
+  const issues = new Issues(layout.label, sheet.name);
+  const meta = {};
+  const rows = builders[kind](lines, info, issues, map, meta);
+  issues.stop();
+  if (kind === 'pml' && !rows.length) throw Error('Payment List không có dòng nào của kỳ ' + info.label + '.');
+  if (kind === 'gl' && !meta.inPeriod) throw Error('RUN112 không có dòng nào của kỳ ' + info.label + '.');
+  if (kind === 'ctb' && !rows.length) throw Error('CTB không có dòng BR nào.');
+  return {kind, name, sheet: sheet.name, period, rows, ...meta};
+}
+
+export function mergeInvoices(sources) {
+  const seen = new Map();
+  const rows = [];
+  for (const source of sources) {
+    for (const row of source.rows) {
+      const issuer = isSharedSeries(row.series) && sharedCenter(row.company) === 'TH01.TPU' ? 'TH01.TPU' : words(row.company);
+      const key = [issuer, row.form, row.series, row.number].join('\t');
+      const prior = row.number ? seen.get(key) : null;
+      if (!prior) {
+        if (row.number) seen.set(key, row);
+        rows.push(row);
+      } else if (prior.date !== row.date || !sameAmount(prior.total, row.total) || words(prior.status) !== words(row.status)) {
+        throw Error('Hóa đơn ' + row.series + ' số ' + invoiceText(row.number) + ' trùng số nhưng khác dữ liệu.');
+      }
+    }
+  }
+  return rows;
+}
+
+const directorySheet = 'PML DATA';
+export function readDirectory(sheets) {
+  const sheet = sheets.find(item => upper(words(item.name)) === directorySheet);
+  if (!sheet) throw Error('File này không có danh mục center. Chọn workbook Tiền đang chuyển.');
+  const centers = [];
+  for (const {no, cells} of sheet.rows) {
+    if (no < 2 || !clean(cells[30])) continue;
+    const [code, series, account, l07, prefix, alias, business] = Array.from({length: 7}, (_, index) => clean(cells[30 + index]));
+    centers.push({code, series: upper(series), account: upper(account), l07: upper(l07), prefix: upper(prefix), alias, business: upper(business)});
+  }
+  if (!centers.length) throw Error('Danh mục center trong workbook đang trống.');
+  return centers;
+}
+
