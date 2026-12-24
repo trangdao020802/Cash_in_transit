@@ -170,6 +170,8 @@ function taxInvoices(request, url, web) {
   const start = Number(url.searchParams.get('state') || 0), size = Number(url.searchParams.get('size'));
   const datas = all.slice(start, start + size).map(row => ({khmshdon: 1, khhdon: row.branch.series, shdon: row.number, tthai: 1, ttxly: 5, tdlap: '2026-10-' + pad(row.day - 1 || 1) + (row.day > 1 ? 'T17:00:00Z' : 'T00:00:00Z'),
     nky: '2026-10-' + pad(row.day) + 'T03:00:00Z', nbten: companies[account], nbmst: account, nmtnmua: row.student, tgtcthue: row.amount, tgtthue: 0, tgtttbso: row.amount, secret: 'không gửi ra ngoài'}));
+  // A page that repeats a row of the page before it leaves another row out.
+  if (web.slip && start && url.searchParams.get('sort') === 'tdlap:desc') datas[0] = {...datas[0], shdon: all[0].number, khhdon: all[0].branch.series};
   return {body: {datas, total: all.length, state: start + size < all.length ? String(start + size) : null}};
 }
 
@@ -180,7 +182,7 @@ export async function mockWeb(data = dataset(), custom = () => false) {
   const folder = mkdtempSync(join(tmpdir(), 'zhn-mock-'));
   execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-keyout', join(folder, 'key.pem'), '-out', join(folder, 'cert.pem'),
     '-days', '2', '-subj', '/CN=mock'], {stdio: 'ignore'});
-  const requests = [], web = {data, requests, payment: 'address', retail: 'address', signedIn: true, framed: true, captcha: ''};
+  const requests = [], web = {data, requests, payment: 'address', retail: 'address', signedIn: true, framed: true, captcha: '', slip: false};
   const server = createServer({key: readFileSync(join(folder, 'key.pem')), cert: readFileSync(join(folder, 'cert.pem'))}, (request, response) => {
     const url = new URL(request.url, 'https://' + request.headers.host);
     const send = (body, type = 'text/html', status = 200, headers = {}) => { response.writeHead(status, {'content-type': type + '; charset=utf-8', ...headers}); response.end(body); };

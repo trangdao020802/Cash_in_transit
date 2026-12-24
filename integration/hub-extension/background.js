@@ -6,7 +6,7 @@ import {
 } from './hub-protocol.mjs';
 import {
   closeInvoiceTool, describePage, frameName, frameState, growPage, mountFrame, prepareInvoiceTool, readInvoiceTool, readScope, readSunPage, readTable,
-  readTaxSession, removeFrame, setScope, startInvoiceTool, stillPressed
+  readTaxSession, removeFrame, setScope, startInvoiceTool, stillPressed, watchInvoiceTool
 } from './pages.js';
 import {pmlColumns, retailColumns} from './sources.mjs';
 
@@ -530,16 +530,17 @@ async function readInvoices(run) {
   // Returns null when the page was reloaded under the tool.
   const scan = async () => {
     await act(closeInvoiceTool);
+    if (!job.register) await act(watchInvoiceTool);
     try {
       await chrome.scripting.executeScript({target: {tabId}, world: 'MAIN', files: ['tai-hd-hang-loat.js']});
     } catch {
       return null;
     }
-    if (!await act(startInvoiceTool)) return null;
+    if (!await act(startInvoiceTool, [job.register])) return null;
     const deadline = Date.now() + 45 * minutes;
     for (;;) {
       run.tick();
-      const data = await act(readInvoiceTool, [scope.key]);
+      const data = await act(readInvoiceTool, [scope.key, scope.to, job.from, job.to]);
       if (data?.gone) return null;
       if (data?.error) throw Error('Công cụ Tải HĐ hàng loạt báo: ' + data.error);
       if (data?.changed) throw Error('Điều kiện tìm trên công cụ không còn là hóa đơn bán ra ' + scope.from + ' – ' + scope.to + '. Bấm lấy lại.');
@@ -549,7 +550,11 @@ async function readInvoices(run) {
       else if (data?.partial) await run.ask('Công cụ báo danh sách có thể còn thiếu. Đợi ít phút rồi bấm "Quét lại 1 lượt" trên trang thuế, web sẽ tự nhận.', {tabId});
       else if (data?.busy) {
         run.resume();
-        run.text = 'Công cụ đang quét hóa đơn bán ra' + (data.percent ? ' · ' + data.percent : '');
+        const {part} = data;
+        run.text = data.slowed ? 'Trang thuế đang giới hạn nhịp tra, công cụ chờ 15 giây rồi chạy tiếp'
+          : data.again ? 'Số hóa đơn chưa khớp, công cụ đang quét đối chiếu'
+          : part ? 'Đang lấy hóa đơn đến ' + part.until + ' · ' + part.got + '/' + (part.total ?? '?')
+          : 'Công cụ đang quét hóa đơn bán ra' + (data.percent ? ' · ' + data.percent : '');
       }
       if (Date.now() > deadline) throw Error('Công cụ Tải HĐ hàng loạt chạy quá 45 phút chưa xong. Bấm lấy lại sau.');
       await pause(1000);

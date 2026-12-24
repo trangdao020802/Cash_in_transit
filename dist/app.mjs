@@ -145,7 +145,9 @@ async function pull(list) {
     if (hub.stop) break;
     const {job: source, other} = slots[slot];
     try {
-      const wait = receive(slot, {source, period, region: settings.region, centers: settings.centers, other: ui.view.slots[other]?.accounts ?? []});
+      // The third letter of a series is M on invoices from a cash register.
+      const register = ui.view.directory.some(center => /^[CK]\d\dM/.test(upper(center.series)));
+      const wait = receive(slot, {source, period, region: settings.region, centers: settings.centers, other: ui.view.slots[other]?.accounts ?? [], register});
       render();
       const data = await wait;
       const table = [data.headers, ...data.rows].map((cells, index) => ({no: index + 1, cells}));

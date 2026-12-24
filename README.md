@@ -5,7 +5,7 @@ Web đối soát Payment List, RT01 và hóa đơn bán ra với tiền về tr�
 ## Dùng hằng tháng
 
 1. Mở Hub trên một tab, đăng nhập và để tab đó mở. **Nạp dữ liệu**: chọn kỳ, vùng và center, bấm **Lấy Payment List, RT01, CTB**.
-2. Mở trang thuế trên một tab, rồi lấy hóa đơn bán ra cho từng tài khoản. Đăng nhập và gõ captcha trên trang thuế; công cụ **Tải HĐ hàng loạt** tự chạy khoảng một phút rồi trả danh sách về web.
+2. Mở trang thuế trên một tab, rồi lấy hóa đơn bán ra cho từng tài khoản. Đăng nhập và gõ captcha trên trang thuế; công cụ **Tải HĐ hàng loạt** tự chạy rồi trả danh sách về web, khoảng 6 giây cho mỗi 50 hóa đơn.
 3. Chọn file RUN112. Web đọc sheet `RUN112`: tiêu đề ở dòng 7, dữ liệu từ dòng 8.
 4. **Ghép BR**: xử lý các dòng cần kiểm tra. **Bút toán 113**: nhập số JV rồi tải file.
 5. **Kết quả**: tải file từng center (ZIP) hoặc file cả kỳ.
@@ -24,7 +24,7 @@ Danh mục center (L07, TK 131, ký hiệu hóa đơn, business) của 40 center
 
 ## Tiện ích
 
-Việc lấy dữ liệu từ web cần tiện ích **ZHN · Kết nối Hub** bản 2.2.0. Tải và cài theo hướng dẫn ở trang **Nạp dữ liệu**; ai đang dùng bản cũ phải gỡ và cài lại. Tiện ích đọc trang bằng phiên đăng nhập sẵn có của trình duyệt, không lưu và không gửi mật khẩu.
+Việc lấy dữ liệu từ web cần tiện ích **ZHN · Kết nối Hub** bản 2.3.0. Tải và cài theo hướng dẫn ở trang **Nạp dữ liệu**; ai đang dùng bản cũ phải gỡ và cài lại. Tiện ích đọc trang bằng phiên đăng nhập sẵn có của trình duyệt, không lưu và không gửi mật khẩu.
 
 Tiện ích không tạo tab nào. Báo cáo Hub được mở trong một khung ẩn của tab Hub đang mở, đọc xong thì gỡ khung; trang trên tab đó giữ nguyên. Chưa có tab Hub hoặc phiên đã hết thì web nhắc mở hoặc đăng nhập rồi tự lấy tiếp.
 
@@ -34,6 +34,8 @@ Tiện ích không tạo tab nào. Báo cáo Hub được mở trong một khung
 - Khi lỗi, mục **Chi tiết kỹ thuật** mô tả cấu tạo trang (số bảng, nút trang, tên tham số), không có dữ liệu khách hàng.
 
 `integration/hub-extension/tai-hd-hang-loat.js` là nguyên văn công cụ "Tải HĐ hàng loạt" 1.12.0 của [Quản trị tử tế](https://quantritute.com/tools/xu-ly-hoa-don/). Công cụ chỉ gọi trang thuế, nghỉ 5 giây giữa các lần tra và không tự đọc captcha.
+
+Công cụ luôn quét cả tháng ít nhất hai lượt. Tiện ích giữ bản sao kết quả của lượt đầu và dừng công cụ ngay khi lượt đó đã đủ: mỗi đoạn ngày có đúng số hóa đơn trang thuế báo, không trùng, và số hóa đơn của từng ký hiệu liên tục. Chưa đủ thì công cụ quét đối chiếu như bình thường. Hóa đơn máy tính tiền (ký hiệu dạng `C26M…`, phải gõ captcha cho từng trang) chỉ được tra khi danh mục center có ký hiệu loại này.
 
 Sau khi sửa mã tiện ích hoặc `centers.mjs`, `domain.mjs`, `hub-protocol.mjs`, `sources.mjs` trong `dist/`, đóng gói lại:
 

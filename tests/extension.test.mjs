@@ -260,7 +260,7 @@ test('hóa đơn bán ra lấy bằng công cụ Tải HĐ hàng loạt, lần l
   };
   web.data.invoices.filter((row, index) => index % 10 === 0).forEach(row => { row.till = true; });
   web.captcha = 'ab12';
-  const first = pull(page, {source: 'hd', period: '2026-10'});
+  const first = pull(page, {source: 'hd', period: '2026-10', register: true});
   await page.waitForFunction(() => window.asked?.includes('Mở trang thuế và đăng nhập'));
   const portal = await context.newPage();
   await portal.goto('https://hoadondientu.gdt.gov.vn/');
@@ -285,7 +285,7 @@ test('hóa đơn bán ra lấy bằng công cụ Tải HĐ hàng loạt, lần l
   assert.equal(await portal.locator('#qtt-hd-host').count(), 0);
 
   web.captcha = '';
-  const second = pull(page, {source: 'hd', period: '2026-10', other: one.accounts});
+  const second = pull(page, {source: 'hd', period: '2026-10', other: one.accounts, register: true});
   await page.waitForFunction(() => window.asked?.includes('tài khoản còn lại'));
   await portal.click('#out');
   await signIn(portal, '0101000002-001');
@@ -297,6 +297,55 @@ test('hóa đơn bán ra lấy bằng công cụ Tải HĐ hàng loạt, lần l
   assert.equal(sources[0].rows.length + sources[1].rows.length, web.data.invoices.length);
   assert.equal(sources[0].rows[0].status, 'Hóa đơn gốc');
   assert.deepEqual(sources.flatMap(invoiceDays).sort((a, b) => a - b), web.data.invoices.map(row => row.day).sort((a, b) => a - b));
+  await page.close();
+});
+
+test('hóa đơn bán ra chỉ tra một lượt khi đã đủ số, thiếu thì mới quét đối chiếu', {skip, timeout: 80000}, async () => {
+  const page = await openSite(), before = web.data.invoices, seller = '0101000001';
+  const portal = context.pages().find(tab => tab.url().includes('hoadondientu')) ?? await context.newPage();
+  await portal.goto('https://hoadondientu.gdt.gov.vn/');
+  if (await portal.locator('#out').count()) await portal.click('#out');
+  await portal.fill('#account', seller);
+  await portal.click('#in');
+  await portal.locator('#out').waitFor();
+  const list = before.map(({till, ...row}) => row), last = list.filter(row => row.branch.center === 'HN5.NVL').at(-1);
+  for (let extra = 1; extra <= 130; extra++) list.push({...last, number: last.number + extra, day: 1 + extra % 28});
+  const run = async gap => {
+    web.requests.length = 0;
+    const result = pull(page, {source: 'hd', period: '2026-10'});
+    await portal.waitForFunction(gap => window.__qttHD && (window.__qttHD.state.traNghi = gap), gap, {timeout: 20000});
+    const {type, message, rows, events} = await result;
+    assert.equal(type, 'done', message);
+    assert.equal(await portal.locator('#qtt-hd-host').count(), 0);
+    assert.equal(await portal.evaluate(() => /native code/.test(window.fetch)), true);
+    const sorts = web.requests.map(url => new URL(url)).filter(url => url.pathname.endsWith('/invoices/sold')).map(url => url.pathname + ' ' + url.searchParams.get('sort'));
+    return {numbers: rows.map(row => row[2] + ' ' + row[3]).sort(), sorts, texts: events.map(event => event.text ?? '').join('\n')};
+  };
+  const wanted = () => web.data.invoices.filter(row => row.branch.seller === seller).map(row => row.branch.series + ' ' + row.number).sort();
+  try {
+    // Cash-register invoices would need a captcha here, so asking for them would stall the pull.
+    web.captcha = 'ab12';
+    web.data.invoices = list;
+    const quick = await run(1500);
+    assert.deepEqual(quick.numbers, wanted());
+    assert.deepEqual([...new Set(quick.sorts)], ['/api/query/invoices/sold tdlap:desc']);
+    assert.ok(quick.sorts.length >= 4 && quick.sorts.length <= 5, String(quick.sorts.length));
+    assert.match(quick.texts, /Đang lấy hóa đơn đến \d\d\/10\/2026 · \d+\/\d+/);
+
+    web.slip = true;
+    const slipped = await run(20);
+    assert.deepEqual(slipped.numbers, wanted());
+    assert.ok(slipped.sorts.some(sort => sort.endsWith('tdlap:asc')));
+
+    web.slip = false;
+    web.data.invoices = list.filter(row => row.number !== 100);
+    const gap = await run(20);
+    assert.deepEqual(gap.numbers, wanted());
+    assert.ok(gap.sorts.some(sort => sort.endsWith('tdlap:asc')));
+  } finally {
+    Object.assign(web, {captcha: '', slip: false});
+    web.data.invoices = before;
+  }
   await page.close();
 });
 

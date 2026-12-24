@@ -3,7 +3,7 @@ import {clean, periodInfo, serialOf} from './domain.mjs';
 import {hdColumns} from './sources.mjs';
 
 export const hubChannel = 'zhn-hub/v2';
-export const hubVersion = '2.2.0';
+export const hubVersion = '2.3.0';
 export const hubMatch = 'https://hub24.apollo.vn/*';
 export const hubOrigin = 'https://hub24.apollo.vn:7777';
 export const retailOrigin = 'https://hub24.apollo.vn:3333';
@@ -35,7 +35,7 @@ export function hubJob(job) {
   const base = {source, period: info.period, from: iso(info.start), to: iso(info.end - 1)};
   if (source === 'hd') {
     const other = Array.isArray(job.other) ? job.other.filter(value => /^\d{10}(?:-\d{3})?$/.test(value)).slice(0, 4) : [];
-    return {...base, other};
+    return {...base, other, register: job.register === true};
   }
   return {...base, region: job.region, centers: centerScope(job.region, Array.isArray(job.centers) ? job.centers : [])};
 }
@@ -70,10 +70,11 @@ export const sunParams = (range, region, page) => ({fromDate: range.from, toDate
   p: page, ps: sunPageSize, reconciledFromDate: range.from, reconciledToDate: range.to});
 export const sunUrl = (range, region) => hubOrigin + sunPath + '?' + new URLSearchParams(sunParams(range, region, 1));
 
-// `key` is how the invoice tool names a search for every sold invoice of the period.
+// `key` is how the invoice tool names a search for every sold invoice of the period. Cash-register
+// invoices cost a captcha for every page, so they are searched only when a center issues them.
 export function taxScope(job) {
   const [from, to] = [job.from, job.to].map(value => value.split('-').reverse().join('/'));
-  return {from, to, key: ['ban', from, to, 'dt,mtt', '', ''].join('|')};
+  return {from, to, key: ['ban', from, to, job.register ? 'dt,mtt' : 'dt', '', ''].join('|')};
 }
 
 const invoiceStates = {1: 'Hóa đơn gốc', 2: 'Hóa đơn thay thế', 3: 'Hóa đơn điều chỉnh', 4: 'Bị thay thế', 5: 'Bị điều chỉnh', 6: 'Đã hủy'};

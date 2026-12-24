@@ -453,6 +453,8 @@ export function readTaxSession() {
 // The next functions work the "Tải HĐ hàng loạt" tool on the tax portal. The tool
 // keeps its panel in #qtt-hd-host and its results on window.__qttHD.
 export function closeInvoiceTool() {
+  if (window.__zhnInvoices) window.fetch = window.__zhnInvoices.fetch;
+  delete window.__zhnInvoices;
   const tool = window.__qttHD;
   if (!tool) return;
   tool.state.stop = true;
@@ -469,22 +471,70 @@ export function prepareInvoiceTool(from, to) {
   return {ready: true};
 }
 
-export function startInvoiceTool() {
-  const button = document.getElementById('qtt-hd-host')?.shadowRoot.getElementById('bfind');
-  button?.click();
-  return Boolean(button);
+// The tool searches the month at least twice, 50 invoices at a time and 5 seconds apart, and
+// shows its list only at the end. This keeps a copy of the answers it gets, so that the pull
+// can end after the first search when that one is already complete.
+export function watchInvoiceTool() {
+  const real = window.fetch, parts = new Map();
+  window.__zhnInvoices = {fetch: real, parts};
+  window.fetch = async (...request) => {
+    const response = await real.apply(window, request);
+    try {
+      const {pathname, searchParams} = new URL(request[0], location.href);
+      if (pathname === '/api/query/invoices/sold' && searchParams.get('sort') === 'tdlap:desc' && response.status === 200) {
+        const {datas = [], total, state} = await response.clone().json(), search = searchParams.get('search');
+        if (!searchParams.has('state')) parts.set(search, {rows: new Map(), until: /tdlap=le=([\d/]+)/.exec(search)?.[1] ?? ''});
+        const part = parts.get(search);
+        for (const row of datas) part.rows.set([row.nbmst, row.khmshdon, row.khhdon, row.shdon].join('|'), row);
+        Object.assign(part, {total: part.total ?? total, done: !state || !datas.length});
+      }
+    } catch {}
+    return response;
+  };
 }
 
-export function readInvoiceTool(key) {
+export function startInvoiceTool(register) {
+  const panel = document.getElementById('qtt-hd-host')?.shadowRoot, button = panel?.getElementById('bfind');
+  if (!button) return false;
+  panel.getElementById('kmtt').checked = register;
+  button.click();
+  return true;
+}
+
+export function readInvoiceTool(key, to, first, last) {
   const tool = window.__qttHD, panel = document.getElementById('qtt-hd-host')?.shadowRoot;
   if (!tool || !panel) return document.readyState === 'complete' ? {gone: true} : null;
   const open = id => { const element = panel.getElementById(id); return Boolean(element) && !element.hidden; };
   const text = id => open(id) ? panel.getElementById(id).textContent.trim() : '';
   const {state} = tool;
-  if (state.busy) return {busy: true, captcha: open('cap'), relogin: open('relog'), percent: open('scan') ? text('scanpct') : ''};
+  const fields = ['khmshdon', 'khhdon', 'shdon', 'tthai', 'tdlap', 'nky', 'ttxly', 'mhdon', 'nbten', 'nbmst', 'nmten', 'nmtnmua', 'nmmst', 'tgtcthue', 'tgtthue', 'tgtttbso'];
+  const keep = rows => ({rows: rows.map(row => Object.fromEntries(fields.map(name => [name, row[name] ?? null])))});
+  const parts = [...window.__zhnInvoices?.parts.values() ?? []], part = parts.at(-1);
+  // Complete means that every part holds as many different invoices as the portal counts and
+  // that no number is missing between the first and the last one of any series.
+  const all = parts.flatMap(({rows}) => [...rows.values()]), series = new Map();
+  for (const row of all) {
+    const name = [row.nbmst, row.khmshdon, row.khhdon].join('|');
+    if (!series.has(name)) series.set(name, new Set());
+    series.get(name).add(Number(row.shdon));
+  }
+  const whole = [...series.values()].every(numbers => {
+    let low = Infinity, high = -Infinity;
+    for (const number of numbers) { low = Math.min(low, number); high = Math.max(high, number); }
+    return high - low + 1 === numbers.size;
+  });
+  const searched = part?.until === to && parts.every(({done}) => done);
+  if (searched && all.length && whole && parts.every(({rows, total}) => rows.size === total)) {
+    // The tool searches from one day earlier because the portal keeps UTC time.
+    const local = row => new Date(Date.parse(row.tdlap) + 7 * 3600000).toJSON()?.slice(0, 10);
+    return keep(all.filter(row => { const date = local(row); return !date || date >= first && date <= last; }).sort((a, b) => String(b.tdlap).localeCompare(String(a.tdlap))));
+  }
+  if (state.busy) {
+    return {busy: true, captcha: open('cap'), relogin: open('relog'), percent: open('scan') ? text('scanpct') : '', slowed: text('scant').includes('giới hạn nhịp'),
+      part: part && {got: part.rows.size, total: part.total, until: part.until}, again: searched};
+  }
   if (!state.dkKey) return {error: text('msg') || 'công cụ dừng mà không có kết quả.'};
   if (state.dkKey !== key) return {changed: true};
   if (text('rescanhint')) return {partial: true};
-  const fields = ['khmshdon', 'khhdon', 'shdon', 'tthai', 'tdlap', 'nky', 'ttxly', 'mhdon', 'nbten', 'nbmst', 'nmten', 'nmtnmua', 'nmmst', 'tgtcthue', 'tgtthue', 'tgtttbso'];
-  return {rows: state.rows.map(row => Object.fromEntries(fields.map(name => [name, row[name] ?? null])))};
+  return keep(state.rows);
 }
