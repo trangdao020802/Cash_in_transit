@@ -155,6 +155,43 @@ test('chọn kỳ, vùng, center rồi lấy đủ nguồn và lập bút toán'
   assert.deepEqual(errors, []);
 });
 
+test('trang vừa một màn hình, chỉ bảng cuộn dọc, dòng bảng thoáng', {skip, timeout: 60000}, async () => {
+  const measure = () => page.evaluate(() => {
+    const root = document.documentElement, main = document.querySelector('#content'), table = main.querySelector('.table-scroll'), foot = main.querySelector('.panel-footer');
+    return {
+      page: [root.scrollHeight > innerHeight, root.scrollWidth > innerWidth, main.scrollHeight > main.clientHeight + 1], end: foot ? foot.getBoundingClientRect().bottom <= innerHeight : true,
+      across: table ? table.scrollWidth > table.clientWidth : false, down: table ? table.scrollHeight > table.clientHeight : false, shown: table?.clientHeight ?? 0, row: main.querySelector('tbody tr')?.getBoundingClientRect().height ?? 0
+    };
+  });
+  for (const [width, height] of [[1920, 945], [1536, 730], [1366, 625], [1280, 585]]) {
+    await page.setViewportSize({width, height});
+    for (const name of ['load', 'data', 'result', 'receipts', 'journal', 'centers']) {
+      await go(name);
+      if (name === 'data') await page.waitForSelector('.raw-table');
+      const seen = await measure(), at = name + ' ' + width + '×' + height;
+      assert.deepEqual([seen.page, seen.end], [[false, false, false], true], at);
+      if (name === 'load') continue;
+      assert.ok(seen.row >= 40, at + ': dòng cao ' + seen.row);
+      if (name !== 'data') assert.equal(seen.across, false, at + ' cuộn ngang');
+      // A short table may fit whole; one that does not still shows several rows.
+      assert.ok(!seen.down || seen.shown >= 230, at + ': bảng cao ' + seen.shown);
+    }
+  }
+  // Install steps, a long error and the open list of centers must not bring the page's scrollbar back.
+  await page.setViewportSize({width: 1366, height: 625});
+  await go('load');
+  await page.click('.setup summary');
+  await page.click('.center-picker summary');
+  const seen = await measure();
+  assert.deepEqual(seen.page, [false, false, false]);
+  assert.ok(await page.evaluate(() => {
+    const box = document.querySelector('.center-options').getBoundingClientRect(), last = document.querySelector('.center-options .button-row').getBoundingClientRect();
+    return box.bottom <= innerHeight && document.elementFromPoint(last.left + 20, last.bottom - 8)?.closest('.center-options');
+  }), 'danh sách center bị che');
+  await page.setViewportSize({width: 1360, height: 900});
+  await page.click('.center-picker summary');
+});
+
 test('chọn BR, bỏ ghép và giữ lựa chọn sau khi tải lại trang', {skip, timeout: 60000}, async () => {
   await go('receipts');
   const row = page.locator('.payment-table tbody tr', {hasText: 'Tự ghép'}).first();

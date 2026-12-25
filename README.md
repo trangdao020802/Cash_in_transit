@@ -11,6 +11,8 @@ Web đối soát Payment List, RT01 và hóa đơn bán ra với tiền về tr�
 5. **Ghép BR**: xử lý các dòng cần kiểm tra. Hóa đơn và BR khác phương thức (ví dụ Hub ghi Card, BR ghi Trans) hoặc lệch tối đa 1.000 đ không tự ghép; khi cùng center và cùng số hóa đơn theo VN_DESC2, mở một trong hai dòng để ghép tay. Số lệch vẫn nằm trong CHECK. Tab **113 tháng này** gom các hóa đơn của Card, Trans và Cash được đưa vào 113. **Bút toán 113**: nhập số JV rồi tải file.
 6. **Kết quả**: tải file từng center (ZIP) hoặc file cả kỳ.
 
+Trên máy tính, mỗi trang vừa đúng một màn hình: phần đầu trang và bộ lọc đứng yên, chỉ bảng cuộn. Màn hình hẹp hơn 871 px hoặc thấp hơn 460 px thì cả trang cuộn như thường.
+
 Danh mục center (L07, TK 131, ký hiệu hóa đơn, business) của 40 center đã ghi sẵn trong `dist/center-directory.mjs`, không cần nạp. Khi danh mục đổi, bấm **Cập nhật từ file** ở trang **Nạp dữ liệu** và chọn file Center (các cột `center`, `l07`, `ký hiệu hóa đơn`, `tk 131`, `business`) hoặc workbook, hoặc sửa ở trang **Center**; trình duyệt nhớ phần đã sửa. Mọi nguồn lấy từ web cũng nhận file xuất tay.
 
 ## Nguồn
