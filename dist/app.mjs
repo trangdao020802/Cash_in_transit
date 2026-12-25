@@ -45,7 +45,7 @@ const paymentFilters = {
   now: ['113 tháng này', row => row.now], matched: ['Đã khớp', row => row.tone === 'green']
 };
 
-const ui = {view: null, busy: '', sheet: 'Card', filter: 'all', center: '', query: '', page: 1, journalPage: 1, centerFilter: 'present', centerQuery: '', file: null, raw: {slot: 'pml', query: '', page: 1, turn: 0}};
+const ui = {view: null, busy: '', sheet: 'Card', filter: 'all', center: '', query: '', page: 1, journalPage: 1, journalTab: 'now', centerFilter: 'present', centerQuery: '', file: null, raw: {slot: 'pml', query: '', page: 1, turn: 0}};
 const hub = {version: '', old: false, job: null, stop: false, errors: {}, details: {}};
 
 /* Worker requests */
@@ -191,7 +191,9 @@ const table = (heads, rows, {className = '', label = '', foot = ''} = {}) => '<d
   heads.map(name => '<th scope="col">' + name + '</th>').join('') + '</tr></thead><tbody>' + rows.join('') + '</tbody>' + foot + '</table></div>';
 const segments = (options, selected, action) => '<div class="overview-tabs">' + options.map(([key, text]) =>
   '<button type="button" class="segment" data-action="' + action + '" data-value="' + esc(key) + '" aria-pressed="' + (key === selected) + '">' + esc(text) + '</button>').join('') + '</div>';
-const notes = list => list.map(text => '<div class="control-note">' + glyph('alert') + '<span>' + esc(text) + '</span></div>').join('');
+// Several notes fold into one line, which leaves the height of the page to its table.
+const notes = list => list.length < 2 ? list.map(text => '<div class="control-note">' + glyph('alert') + '<span>' + esc(text) + '</span></div>').join('')
+  : '<details class="control-note"><summary>' + glyph('alert') + '<span>' + esc(list[0]) + '</span><b>Xem cả ' + list.length + ' lưu ý</b></summary><ul>' + list.slice(1).map(text => '<li>' + esc(text) + '</li>').join('') + '</ul></details>';
 const kpi = (label, value, note, negative = false) => '<div class="kpi"><div class="kpi-head">' + esc(label) + '</div><div class="kpi-value' + (negative ? ' negative' : '') + '">' + value + '</div><div class="kpi-note">' + esc(note) + '</div></div>';
 const stamp = time => {
   const at = new Date(time), pad = value => String(value).padStart(2, '0');
@@ -237,7 +239,7 @@ function setup() {
   const steps = '<ol><li>Tải tiện ích và giải nén ra một thư mục cố định.</li><li>Mở <code>chrome://extensions</code>, bật Chế độ dành cho nhà phát triển' + (hub.old ? ', gỡ bản cũ' : '') +
     '.</li><li>Bấm Tải tiện ích đã giải nén, chọn thư mục vừa giải nén, rồi tải lại trang này.</li></ol>';
   const title = hub.version && !hub.old ? 'Tiện ích đã kết nối · bản ' + esc(hub.version) : hub.old ? 'Cập nhật tiện ích lên bản ' + hubVersion : 'Cài tiện ích để lấy dữ liệu trực tiếp';
-  return '<details class="panel setup"' + (hub.version && !hub.old ? '' : ' open') + '><summary>' + title + '</summary><div class="setup-body">' + steps +
+  return '<details class="setup' + (hub.version && !hub.old ? '"' : ' panel" open') + '><summary>' + title + '</summary><div class="setup-body">' + steps +
     '<a class="button secondary" href="./ZHN_Hub_Connect.zip" download>' + glyph('download') + 'Tải tiện ích ' + hubVersion + '</a></div></details>';
 }
 
@@ -250,10 +252,10 @@ function renderLoad() {
     '<label class="field">Vùng<select data-input="region"' + (locked ? ' disabled' : '') + '>' + Object.entries(regions).map(([key, {label}]) => '<option value="' + key + '"' + (key === settings.region ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>' +
     '<div class="field"><span>Center</span>' + centerPicker() + '</div><div class="field"><span>Ngày</span><span class="scope-dates">' + dateText(info.start) + ' – ' + dateText(info.end - 1) + '</span></div></div>' +
     button('Lấy Payment List, RT01, CTB', 'pull-all', {tone: 'primary', glyph: 'sync', disabled: locked || !ready || !settings.centers.length}) + '</section>' + (ready ? '' : setup()) +
-    '<section class="panel source-lines" aria-label="Nguồn dữ liệu">' + Object.keys(slots).map(sourceRow).join('') + '</section>' +
-    '<section class="panel book"><div><strong>Danh mục center</strong><p>Web đã ghi nhớ L07, TK 131, ký hiệu hóa đơn của ' + directory.length +
-    ' center. Chỉ chọn file khi danh mục thay đổi: file Center hoặc workbook Tiền đang chuyển.</p></div>' + button('Cập nhật từ file', 'workbook', {glyph: 'upload', disabled: locked}) + '</section>' +
-    (ready ? setup() : '') + (Object.keys(ui.view.slots).length ? '<div class="danger-line">' + button('Xóa dữ liệu kỳ ' + info.label, 'clear', {tone: 'ghost', disabled: locked}) + '</div>' : '');
+    '<section class="panel fill source-lines" aria-label="Nguồn dữ liệu">' + Object.keys(slots).map(sourceRow).join('') + '</section>' +
+    '<section class="panel load-tools"><div class="book"><strong>Danh mục center</strong><span title="Chọn file Center hoặc workbook Tiền đang chuyển">Web đã ghi nhớ mã và tài khoản của ' + directory.length +
+    ' center, chỉ chọn file khi danh mục đổi.</span>' + button('Cập nhật từ file', 'workbook', {glyph: 'upload', disabled: locked}) + '</div>' + (ready ? setup() : '') +
+    (Object.keys(ui.view.slots).length ? button('Xóa dữ liệu kỳ ' + info.label, 'clear', {tone: 'ghost', disabled: locked}) : '') + '</section>';
 }
 
 /* Source data page */
@@ -262,10 +264,10 @@ function renderData() {
   if (!loaded.length) return heading(title) + '<section class="panel empty"><strong>Chưa có dữ liệu của kỳ này</strong>Lấy dữ liệu từ web hoặc chọn file trước.<br><a class="button primary" href="#load">Nạp dữ liệu</a></section>';
   if (!loaded.includes(ui.raw.slot)) Object.assign(ui.raw, {slot: loaded[0], query: '', page: 1});
   const [name, about] = sourceTabs[ui.raw.slot];
-  return heading(title, 'Các dòng web đã nạp và đang dùng để đối soát, chỉ để xem.') + '<section class="panel"><div class="tab-row">' +
+  return heading(title, 'Các dòng web đã nạp và đang dùng để đối soát, chỉ để xem.') + '<section class="panel fill"><div class="tab-row">' +
     segments(loaded.map(slot => [slot, sourceTabs[slot][0] + ' · ' + number.format(ui.view.slots[slot].count)]), ui.raw.slot, 'raw-slot') + '</div><div class="check-tools">' +
     '<input type="search" data-input="raw-query" value="' + esc(ui.raw.query) + '" placeholder="Tìm trong ' + esc(name) + '" aria-label="Tìm trong ' + esc(name) + '">' + (about ? '<span class="tool-note">' + esc(about) + '</span>' : '') +
-    '</div><div id="raw-list"></div></section>';
+    '</div><div id="raw-list" class="list"></div></section>';
 }
 
 const rawCell = ({kind}, value, links) => {
@@ -311,7 +313,7 @@ function renderResult() {
     button('File cả kỳ', 'download', {tone: 'primary', glyph: 'download', data: {what: 'period'}})) + notes(result.warnings) +
     '<div class="kpis">' + kpi('Card + Trans + Cash', money(sum('paid')), wrong ? wrong + ' center lệch với hóa đơn hoặc nguồn' : 'Khớp nguồn và hóa đơn đã nạp') + kpi('Tiền về Nợ 112', money(result.ready ? sum('received') : null), result.ready ? 'Trên RUN112 trong kỳ' : 'Chưa nạp RUN112') +
     kpi('113 tháng này', money(result.ready ? sum('now') : null), result.payments.filter(row => row.now).length + ' hóa đơn') + kpi('Lệch PML và GL', money(gap), [review ? review + ' khoản cần kiểm tra' : '', accepted ? accepted + ' khoản ghép tay còn lệch' : ''].filter(Boolean).join(' · ') || 'Không còn khoản cần kiểm tra', gap && Math.abs(gap) >= 0.5) + '</div>' +
-    '<section class="panel result-panel">' + table(['Center', 'Card', 'Trans', 'Cash', 'Tổng', 'Hóa đơn', 'Đối chiếu', 'Tiền về 112', '113 tháng này', '113 tháng trước', 'Lệch GL', 'Cần kiểm'], rows, {className: 'result-table', label: 'Kết quả theo center', foot}) + '</section>';
+    '<section class="panel fill">' + table(['Center', 'Card', 'Trans', 'Cash', 'Tổng', 'Hóa đơn', 'Đối chiếu', 'Tiền về 112', '113 tháng này', '113 tháng trước', 'Lệch GL', 'Cần kiểm'], rows, {className: 'result-table', label: 'Kết quả theo center', foot}) + '</section>';
 }
 
 function centerDetail(code) {
@@ -359,11 +361,11 @@ function renderReceipts() {
   if (!result) return heading('Ghép BR') + emptyResult();
   const count = name => name === priorTab ? result.prior.length : result.payments.filter(row => name === nowTab ? row.now : row.sheet === name).length;
   return heading('Ghép BR', 'Mở một dòng để chọn BR, bỏ ghép hoặc đổi khoản 113. Cùng số hóa đơn thì ghép được cả khi khác phương thức hoặc lệch tối đa 1.000 đ.') + (result.ready ? '' : notes(['Nạp RUN112 và CTB để ghép tiền về.'])) +
-    '<section class="panel">' + '<div class="tab-row">' + segments(paymentTabs.map(name => [name, name + ' · ' + number.format(count(name))]), ui.sheet, 'sheet') + '</div><div class="check-tools">' +
+    '<section class="panel fill"><div class="tab-row">' + segments(paymentTabs.map(name => [name, name + ' · ' + number.format(count(name))]), ui.sheet, 'sheet') + '</div><div class="check-tools">' +
     '<label>Center<select data-input="center"><option value="">Tất cả</option>' + result.centers.map(({code}) => '<option' + (code === ui.center ? ' selected' : '') + '>' + esc(code) + '</option>').join('') + '</select></label>' +
     ([nowTab, priorTab].includes(ui.sheet) ? '' : '<label>Trạng thái<select data-input="filter">' + Object.entries(paymentFilters).map(([key, [label]]) => '<option value="' + key + '"' + (key === ui.filter ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>') +
     '<input type="search" data-input="query" value="' + esc(ui.query) + '" placeholder="Số HĐ, học viên, BR, số tiền" aria-label="Tìm dòng">' +
-    '<label title="Hóa đơn chưa có BR trong những ngày này được giữ lại để kiểm tra, chưa đưa vào 113">Nghi xuất bù đến ngày<input type="number" data-input="early" min="0" max="15" value="' + decisions.earlyDays + '"></label></div><div id="payment-list">' + paymentTable() + '</div></section>';
+    '<label title="Hóa đơn chưa có BR trong những ngày này được giữ lại để kiểm tra, chưa đưa vào 113">Nghi xuất bù đến ngày<input type="number" data-input="early" min="0" max="15" value="' + decisions.earlyDays + '"></label></div><div id="payment-list" class="list">' + paymentTable() + '</div></section>';
 }
 
 // The same invoice in the Hub and the GL, with another way of paying or a slightly different amount.
@@ -406,19 +408,30 @@ async function rowDetail(index) {
 }
 
 /* Journal page */
-function renderJournal() {
-  const {result, vouchers, carried, carriedPeriod} = ui.view, label = periodInfo(ui.view.period).label;
-  const carriedPanel = '<section class="panel"><div class="panel-heading"><div><h2>Tổng hợp 113 kỳ ' + carriedPeriod + '</h2><p>' + (carried.length ? carried.filter(row => row.ref).length + '/' + carried.length + ' hóa đơn đã thấy BR trên CTB kỳ này.' : 'Có khi kỳ trước đã được đối soát trên web này.') + '</p></div></div>' +
-    (carried.length ? table(['Center', 'TK 131', 'Số HĐ', 'Ngày HĐ', 'Học viên', 'Tiền', 'BR', 'Ngày BR'], carried.map(row => '<tr><td>' + esc(row.center) + '</td><td>' + esc(row.account) + '</td><td>' + invoiceText(row.invoice) + '</td><td>' + dateText(row.date) + '</td><td>' + esc(row.student) + '</td><td class="money">' + money(row.amount) + '</td><td>' +
-      (row.ref ? esc(row.ref) : pill('amber', 'Chưa về')) + '</td><td>' + (row.refDate ? dateText(row.refDate) : '') + '</td></tr>'), {label: 'Tổng hợp 113 kỳ trước'}) : '') + '</section>';
-  if (!result) return heading('Bút toán 113') + emptyResult() + (carried.length ? carriedPanel : '');
-  const {journal, skipped, businesses, voucher} = result, size = 100, debit = add(journal, line => Math.max(0, line.amount));
+function carriedList() {
+  const {carried} = ui.view;
+  if (!carried.length) return '<div class="empty">Có khi kỳ trước đã được đối soát trên web này.</div>';
+  return table(['Center', 'TK 131', 'Số HĐ', 'Ngày HĐ', 'Học viên', 'Tiền', 'BR', 'Ngày BR'], carried.map(row => '<tr><td>' + esc(row.center) + '</td><td>' + esc(row.account) + '</td><td>' + invoiceText(row.invoice) + '</td><td>' + dateText(row.date) + '</td><td>' + esc(row.student) + '</td><td class="money">' + money(row.amount) + '</td><td>' +
+    (row.ref ? esc(row.ref) : pill('amber', 'Chưa về')) + '</td><td>' + (row.refDate ? dateText(row.refDate) : '') + '</td></tr>'), {label: 'Tổng hợp 113 kỳ trước'}) +
+    '<div class="panel-footer"><span>' + carried.filter(row => row.ref).length + '/' + carried.length + ' hóa đơn đã thấy BR trên CTB kỳ này</span></div>';
+}
+
+function journalList() {
+  const {result: {journal, businesses, voucher}, vouchers} = ui.view, size = 100;
   ui.journalPage = Math.min(Math.max(1, ui.journalPage), Math.max(1, Math.ceil(journal.length / size)));
+  return '<div class="check-tools">' + businesses.map(business => '<label>Số JV ' + esc(business) + '<input type="text" data-input="voucher" data-business="' + esc(business) + '" value="' + esc(vouchers[business] || voucher) + '" maxlength="30"></label>').join('') + '</div>' +
+    (journal.length ? table(['Business', 'Số JV', 'Kỳ', 'Ngày', 'Tài khoản', 'Diễn giải', 'Số tiền', 'L07'], journal.slice((ui.journalPage - 1) * size, ui.journalPage * size).map(line => '<tr><td>' + esc(line.business) + '</td><td>' + esc(line.voucher) + '</td><td>' + line.period + '</td><td>' + line.date + '</td><td>' + esc(line.account) + '</td><td>' +
+      esc(line.description) + '</td><td class="money">' + money(line.amount) + '</td><td>' + esc(line.l07) + '</td></tr>'), {label: 'Bút toán 113'}) : '<div class="empty">Khi RUN112 và CTB đã nạp, các hóa đơn chưa về tiền sẽ có ở đây.</div>') + pager(journal.length, ui.journalPage, size, 'journal-page');
+}
+
+function renderJournal() {
+  const {result, carried, carriedPeriod} = ui.view, label = periodInfo(ui.view.period).label;
+  if (!result) return heading('Bút toán 113') + emptyResult() + (carried.length ? '<section class="panel fill"><div class="tab-row"><strong>Tổng hợp 113 kỳ ' + carriedPeriod + '</strong></div>' + carriedList() + '</section>' : '');
+  const {journal, skipped} = result, debit = add(journal, line => Math.max(0, line.amount));
   return heading('Bút toán 113 kỳ ' + label, journal.length ? journal.length / 2 + ' hóa đơn · ' + number.format(debit) + ' đ' : 'Kỳ này chưa có khoản 113.', button('Tải bút toán', 'download', {tone: 'primary', glyph: 'download', disabled: !journal.length, data: {what: 'journal'}})) +
     notes(skipped.map(item => item.code + ' thiếu L07, TK 131 hoặc Business nên ' + item.count + ' hóa đơn (' + number.format(item.amount) + ' đ) chưa vào bút toán. Bổ sung ở trang Center.')) +
-    '<section class="panel"><div class="check-tools">' + businesses.map(business => '<label>Số JV ' + esc(business) + '<input type="text" data-input="voucher" data-business="' + esc(business) + '" value="' + esc(vouchers[business] || voucher) + '" maxlength="30"></label>').join('') + '</div>' +
-    (journal.length ? table(['Business', 'Số JV', 'Kỳ', 'Ngày', 'Tài khoản', 'Diễn giải', 'Số tiền', 'L07'], journal.slice((ui.journalPage - 1) * size, ui.journalPage * size).map(line => '<tr><td>' + esc(line.business) + '</td><td>' + esc(line.voucher) + '</td><td>' + line.period + '</td><td>' + line.date + '</td><td>' + esc(line.account) + '</td><td>' +
-      esc(line.description) + '</td><td class="money">' + money(line.amount) + '</td><td>' + esc(line.l07) + '</td></tr>'), {label: 'Bút toán 113'}) : '<div class="empty">Khi RUN112 và CTB đã nạp, các hóa đơn chưa về tiền sẽ có ở đây.</div>') + pager(journal.length, ui.journalPage, size, 'journal-page') + '</section>' + carriedPanel;
+    '<section class="panel fill"><div class="tab-row">' + segments([['now', 'Bút toán kỳ ' + label + ' · ' + number.format(journal.length)], ['carried', 'Tổng hợp 113 kỳ ' + carriedPeriod + ' · ' + number.format(carried.length)]], ui.journalTab, 'journal-tab') + '</div>' +
+    (ui.journalTab === 'carried' ? carriedList() : journalList()) + '</section>';
 }
 
 /* Center page */
@@ -433,23 +446,24 @@ function centerTable() {
     '<td><input type="text" data-input="directory" data-code="' + esc(code) + '" data-field="' + field + '" value="' + esc(known.get(code)?.[field]) + '" aria-label="' + label + ' của ' + esc(code) + '" maxlength="30"></td>').join('') + '</tr>'), {className: 'center-table', label: 'Danh mục center'})
     : '<div class="empty"><strong>Không có center phù hợp</strong></div>') + '<div class="panel-footer"><span>' + wanted.length + ' center</span></div>';
 }
-const renderCenters = () => heading('Center', 'Web tự điền từ RT01, hóa đơn và CTB khi chỉ có một đáp án. Sửa trực tiếp trong bảng.') + '<section class="panel"><div class="check-tools">' +
-  segments([['present', 'Có trong kỳ'], ['missing', 'Thiếu thông tin'], ['all', 'Tất cả']], ui.centerFilter, 'center-filter') + '<input type="search" data-input="center-query" value="' + esc(ui.centerQuery) + '" placeholder="Tìm center" aria-label="Tìm center"></div><div id="center-list">' + centerTable() + '</div></section>';
+const renderCenters = () => heading('Center', 'Web tự điền từ RT01, hóa đơn và CTB khi chỉ có một đáp án. Sửa trực tiếp trong bảng.') + '<section class="panel fill"><div class="check-tools">' +
+  segments([['present', 'Có trong kỳ'], ['missing', 'Thiếu thông tin'], ['all', 'Tất cả']], ui.centerFilter, 'center-filter') + '<input type="search" data-input="center-query" value="' + esc(ui.centerQuery) + '" placeholder="Tìm center" aria-label="Tìm center"></div><div id="center-list" class="list">' + centerTable() + '</div></section>';
 
 /* Drawing and events */
 const pages = {load: renderLoad, data: renderData, result: renderResult, receipts: renderReceipts, journal: renderJournal, centers: renderCenters};
-function render() {
+// Another tab or page of a table starts at its first row; any other redraw keeps the place.
+function render(top = false) {
   const {view} = ui;
   if (!view) return;
   const page = route(), focus = document.activeElement?.closest('[data-input]')?.dataset;
   document.title = names[page] + ' · ZHN';
   $('#period-label').textContent = 'Kỳ ' + periodInfo(view.period).label;
   for (const link of document.querySelectorAll('.navigation a')) link.hash.slice(1) === page ? link.setAttribute('aria-current', 'page') : link.removeAttribute('aria-current');
-  const scroll = content.querySelector('.table-scroll')?.scrollTop ?? 0;
+  const scroller = () => content.querySelector('.table-scroll, .source-lines'), scroll = top ? 0 : scroller()?.scrollTop ?? 0;
   content.innerHTML = pages[page]();
   if (page === 'data') showRaw();
   if (content.dataset.page === page) {
-    const list = content.querySelector('.table-scroll');
+    const list = scroller();
     if (list) list.scrollTop = scroll;
     if (focus?.code) content.querySelector('[data-code="' + CSS.escape(focus.code) + '"][data-field="' + focus.field + '"]')?.focus();
   }
@@ -528,12 +542,13 @@ const handlers = {
     location.hash = 'receipts';
   },
   download,
-  sheet({value}) { Object.assign(ui, {sheet: value, page: 1}); render(); },
+  sheet({value}) { Object.assign(ui, {sheet: value, page: 1}); render(true); },
   page({value}) { ui.page = Number(value); $('#payment-list').innerHTML = paymentTable(); },
-  'raw-slot'({value}) { Object.assign(ui.raw, {slot: value, query: '', page: 1}); render(); },
+  'raw-slot'({value}) { Object.assign(ui.raw, {slot: value, query: '', page: 1}); render(true); },
   'raw-page'({value}) { ui.raw.page = Number(value); showRaw(); },
-  'journal-page'({value}) { ui.journalPage = Number(value); render(); },
-  'center-filter'({value}) { ui.centerFilter = value; render(); },
+  'journal-tab'({value}) { ui.journalTab = value; render(true); },
+  'journal-page'({value}) { ui.journalPage = Number(value); render(true); },
+  'center-filter'({value}) { ui.centerFilter = value; render(true); },
   row: ({index}) => rowDetail(Number(index)),
   async pair({id, br}) { drawer.close(); await change('pair', {id, br}, br ? 'Đang ghép BR' : 'Đang bỏ ghép'); },
   async mark({id, value}) { drawer.close(); await change('mark', {id, value: value === '' ? null : value === 'true'}); },
@@ -579,7 +594,7 @@ document.addEventListener('change', async ({target}) => {
   } else if (kind === 'period') {
     if (/^20\d\d-\d\d$/.test(target.value)) {
       hub.errors = {};
-      Object.assign(ui, {center: '', query: '', page: 1, journalPage: 1});
+      Object.assign(ui, {center: '', query: '', page: 1, journalPage: 1, journalTab: 'now'});
       Object.assign(ui.raw, {query: '', page: 1});
       await change('open', {period: target.value}, 'Đang mở kỳ');
     } else target.value = ui.view.period;
