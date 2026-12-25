@@ -8,7 +8,7 @@ import {readSheets} from '../dist/workbook.mjs';
 import {available, hurry, openBrowser, site} from './browser.mjs';
 import {centerIds as ids, regions} from '../dist/centers.mjs';
 import {day} from './fixtures.mjs';
-import {contractOf, contractUrl, mockWeb} from './mock-web.mjs';
+import {contractOf, contractUrl, mockWeb, orderUrl} from './mock-web.mjs';
 
 const skip = available ? false : 'Máy này không có Playwright.';
 const home = 'https://hub24.apollo.vn:7777/home';
@@ -108,7 +108,7 @@ test('Payment List chỉ giữ hóa đơn Paid, và báo mã hợp đồng khôn
     const source = read('pml', result);
     assert.equal(total(source.rows), total(wantedPayments()) - first.amount - second.amount);
     assert.deepEqual(source.notes, ['Chỉ lấy hóa đơn Paid, đã bỏ 1 dòng Adjusted, 1 dòng Cancelled.']);
-    assert.deepEqual(result.notes, ['Chưa gắn được link cho 1 mã hợp đồng. Địa chỉ trên Hub có dạng /hop-dong/#?ma.']);
+    assert.deepEqual(result.notes, ['Chưa gắn được link cho 1 mã hợp đồng: 1 mã có địa chỉ lạ. Link trên Hub có dạng /hop-dong/#?ma.']);
     assert.ok(!(contractOf(second) in result.links));
     await page.close();
   } finally {
@@ -151,6 +151,21 @@ test('Payment List có thêm dòng giữa chừng thì tải lại, thiếu dòn
 });
 
 const wantedSales = () => web.data.sales.filter(row => row.branch.center !== 'TH01.TPU');
+test('hợp đồng thu nhiều lần, địa chỉ khác nhau ở từng lần, vẫn có link', {skip, timeout: 60000}, async () => {
+  const [first, , second] = wantedPayments(), url = contractUrl(first), code = contractOf(first);
+  web.payment = 'address';
+  Object.assign(first, {path: url + '?paymentId=71'});
+  Object.assign(second, {contract: code, path: url + '?paymentId=72'});
+  try {
+    const page = await openSite(), result = await quietly(page, {...hub, source: 'pml'});
+    assert.equal(result.type, 'done', result.message);
+    assert.deepEqual([result.notes, result.links[code]], [[], 'https://hub24.apollo.vn:7777' + url + '?paymentId=71']);
+    await page.close();
+  } finally {
+    for (const row of [first, second]) { delete row.contract; delete row.path; }
+  }
+});
+
 test('RT01 lấy bảng số 2 đủ dòng của đúng center đã chọn dù tiêu đề hai tầng, có dòng tổng và ô gộp', {skip, timeout: 60000}, async () => {
   web.retail = 'address';
   const page = await openSite();
@@ -161,6 +176,7 @@ test('RT01 lấy bảng số 2 đủ dòng của đúng center đã chọn dù t
   const source = read('retail', result);
   assert.equal(total(source.rows), total(expected));
   assert.equal(new Set(source.rows.map(row => row.invoice + row.center)).size, expected.length / 2);
+  assert.deepEqual(result.links, Object.fromEntries(source.rows.map(row => [row.order, orderUrl(row.order)])));
   const sizes = asked('/retailreport/book-gift-pt-fee').map(url => [url.searchParams.get('centers'), url.searchParams.get('pageSize')]);
   assert.deepEqual(sizes, [[centerIds(hub.centers), null], [centerIds(hub.centers), String(expected.length)]]);
   await page.close();

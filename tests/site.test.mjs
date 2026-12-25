@@ -294,6 +294,73 @@ test('BR cùng hóa đơn lệch 1.000 đ thì ghép tay được', {skip, timeo
   assert.deepEqual(errors, []);
 });
 
+test('RT01 đã Paid chưa có hóa đơn vào Cần xử lý, mở ra có các bước và link phiếu để copy', {skip, timeout: 60000}, async () => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], {origin: new URL(site).origin});
+  const branch = branches[0], sale = (product, extra) => ({branch, day: 9, number: '', amount: 90000, student: 'Khách lẻ', method: 'Chuyển khoản', product, ...extra});
+  const count = web.data.sales.length;
+  web.data.sales.push(sale('B0592'), sale('AE10'), sale('PT01', {bare: true}), sale('PT01', {bare: true}));
+  try {
+    await go('load');
+    await page.click('[data-slot="retail"] [data-action="pull"]');
+    await page.waitForFunction(total => (text => text.includes('Đã nạp') && text.includes(total + ' dòng'))(document.querySelector('[data-slot="retail"]').innerText), web.data.sales.length, {timeout: 30000});
+    await settled();
+    assert.match(await page.locator('.source-line[data-slot="retail"]').innerText(), /Chưa gắn được link cho 1 mã phiếu: 1 mã Hub không gắn link/);
+    await go('receipts');
+    await page.fill('[data-input="query"]', '');
+    await page.selectOption('[data-input="center"]', '');
+    await page.click('[data-action="sheet"][data-value="Trans"]');
+    await page.selectOption('[data-input="filter"]', 'review');
+    const rows = page.locator('.payment-table tbody tr').filter({hasText: 'RT01 đã Paid, chưa có hóa đơn'});
+    assert.equal(await rows.count(), 2);
+    await rows.filter({hasText: 'Sửa TK thành 632'}).locator('[data-action="row"]').click();
+    const cards = page.locator('.drawer .detail-card'), link = cards.nth(0).locator('a');
+    assert.match(await cards.nth(0).innerText(), /Phiếu RT01[\s\S]*Order code[\s\S]*B0592[\s\S]*AE10/);
+    const url = await link.getAttribute('href');
+    assert.match(url, /^https:\/\/hub24\.apollo\.vn:3333\/order\/detail\/\d+$/);
+    assert.match(await cards.nth(1).innerText(), /Cách xử lý[\s\S]*về bank chưa[\s\S]*fix INV[\s\S]*Copy link phiếu[\s\S]*xóa phiếu[\s\S]*AE10 thành 632/);
+    await cards.nth(1).locator('[data-action="copy"]').click();
+    await page.waitForFunction(() => document.querySelector('.guide [data-action="copy"]').textContent === 'Đã copy');
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), url);
+    await page.click('.drawer [data-close]');
+    await rows.filter({hasNotText: 'Sửa TK'}).locator('[data-action="row"]').click();
+    assert.match(await cards.nth(1).innerText(), /Copy mã phiếu[\s\S]*Chưa có link từ Hub/);
+    await page.click('.drawer [data-close]');
+    await go('data');
+    await page.click('[data-action="raw-slot"][data-value="retail"]');
+    await page.waitForFunction(() => document.querySelector('.raw-table thead')?.innerText.includes('Order code'));
+    assert.ok(await page.locator('.raw-table a[href^="https://hub24.apollo.vn:3333/order/detail/"]').count() > 0);
+  } finally {
+    web.data.sales.length = count;
+  }
+});
+
+test('hóa đơn chưa khớp và BR chưa ghép ghi rõ thiếu dữ liệu ở đâu và cách xử lý', {skip, timeout: 40000}, async () => {
+  // One receipt that nobody has put on CTB.
+  const rows = [...web.data.bank, ['BRVM012610099', 14, '112101', 'Tuition by Card NVL', 987654, 'D', branches[0].l07, 'TUIT01']].map(([code, received, ...rest]) => [code, {v: day(received), format: 'date'}, ...rest]);
+  await go('load');
+  const chooser = page.waitForEvent('filechooser');
+  await page.click('[data-action="file"][data-slot="gl"]');
+  await (await chooser).setFiles({name: 'RUN112.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from(await workbook([{name: 'RUN112', rows: glTable(rows)}]))});
+  await settled();
+  await go('receipts');
+  await page.fill('[data-input="query"]', '');
+  const cards = page.locator('.drawer .detail-card');
+  // A row that is still in transit, then a receipt whose VN_DESC2 is missing on CTB.
+  await page.click('[data-action="sheet"][data-value="Card"]');
+  await page.selectOption('[data-input="filter"]', 'now');
+  await page.locator('.payment-table [data-action="row"]').first().click();
+  assert.match(await cards.nth(0).innerText(), /Contract code[\s\S]*-(CT|DEP)-/);
+  assert.match(await cards.nth(0).locator('a').getAttribute('href'), /^https:\/\/hub24\.apollo\.vn:7777\/(contract|deposit)\/detail\/\d+$/);
+  assert.match(await cards.nth(1).innerText(), /Cách xử lý[\s\S]*đã có trên PML[\s\S]*chưa có trên CTB và GL[\s\S]*về bank chưa/);
+  await page.click('.drawer [data-close]');
+  await page.selectOption('[data-input="filter"]', 'review');
+  const receipt = page.locator('.payment-table tbody tr').filter({hasText: 'BRVM012610099'});
+  await receipt.locator('[data-action="row"]').click();
+  assert.match(await cards.nth(1).innerText(), /Cách xử lý[\s\S]*đã có trên GL[\s\S]*chưa có trên CTB[\s\S]*sao kê bank[\s\S]*thông tin về hóa đơn/);
+  await page.click('.drawer [data-close]');
+  await page.selectOption('[data-input="filter"]', 'all');
+});
+
 test('file sai chỉ ra dòng lỗi và không thay dữ liệu đang có', {skip, timeout: 30000}, async () => {
   await go('load');
   const before = await page.locator('[data-slot="pml"] .source-count').innerText();

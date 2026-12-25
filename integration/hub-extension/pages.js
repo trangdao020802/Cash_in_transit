@@ -113,6 +113,10 @@ export function readTable(spec) {
 
   const rows = [];
   const spans = [];
+  // The Hub links a code to its page from the code's own cell, or from another place of that row.
+  const links = spec.rows && spec.link ? [] : undefined;
+  const linked = headers.findIndex(label => spec.link?.includes(plain(label)));
+  const leads = anchor => /^https?:$/.test(anchor.protocol) && anchor.href.split('#')[0] !== location.href.split('#')[0] || /^#!?\/./.test(anchor.hash);
   const single = new Set(spec.single ?? []);
   const keys = spec.keys.map(name => headers.findIndex(label => plain(label) === name));
   let empty = false;
@@ -124,7 +128,7 @@ export function readTable(spec) {
       continue;
     }
     const values = [], merged = new Set();
-    let next = 0;
+    let next = 0, own = null;
     for (let column = 0; column < headers.length; column++) {
       const span = spans[column];
       if (span?.left) {
@@ -135,6 +139,7 @@ export function readTable(spec) {
       const cell = cells[next++];
       if (!cell) break;
       const value = text(cell);
+      if (column === linked) own = cell;
       for (let extra = 0; extra < cell.colSpan; extra++) {
         if (cell.rowSpan > 1) spans[column + extra] = {left: cell.rowSpan - 1, value};
         if (cell.colSpan > 1) merged.add(column + extra);
@@ -150,10 +155,12 @@ export function readTable(spec) {
       return {error: 'Bảng trên Hub có dòng ' + (index + 1) + ' lệch cột: tiêu đề ' + headers.length + ' cột, dòng có ' + cells.length + ' ô. Chụp bảng này gửi lại để chỉnh, hoặc nạp file xuất từ Hub.'};
     }
     rows.push(values);
+    if (links && own && values[linked]) {
+      const anchors = [...row.querySelectorAll('a[href]')].filter(leads), code = values[linked];
+      const found = anchors.find(anchor => own.contains(anchor)) ?? anchors.find(anchor => text(anchor) === code);
+      links.push([code, found?.href ?? '', found ? '' : anchors[0]?.href ?? '']);
+    }
   }
-
-  // The Hub links every contract and deposit code to its page.
-  const links = spec.rows && spec.links ? [...holder.querySelectorAll('a[href]')].map(link => [text(link), link.href]).filter(([code]) => /^[A-Z0-9]+-(?:CT|DEP)-\d+$/i.test(code)) : undefined;
 
   const number = value => Number(value.replace(/[.,\s]/g, ''));
   const counts = [];

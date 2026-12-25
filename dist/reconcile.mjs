@@ -1,6 +1,7 @@
 import {
   cents, clean, dateDigits, dateText, dayOf, invoiceBelongs, invoiceText, periodInfo, push, sameAmount, upper, voucherOf, words
 } from './domain.mjs';
+import {counted, openOrders, otherProducts, retailWay, saleOf} from './retail.mjs';
 
 export const sheets = Object.freeze(['Card', 'Trans', 'Cash']);
 export const pendingSheet = 'BR chờ phân loại';
@@ -27,12 +28,9 @@ const paymentKinds = new Map(Object.entries({
 }).map(([key, kind]) => [key.toUpperCase(), kind]));
 
 function retailTrade(invoice, sale) {
-  const raw = sale.method.toLowerCase().normalize('NFC');
-  const [method, bank, kind] = raw.includes('payoo qr') ? ['Online Payments', 'Payoo Online', 'Trans']
-    : /chuyển|khoản/.test(raw) ? ['Bank transfer', 'None', 'Trans']
-      : /tiền mặt|tien mat/.test(raw) ? ['Cash', 'None', 'Cash'] : ['Payoo POS', 'None', 'Card'];
+  const [method, bank, kind] = retailWay(sale.method);
   return {date: sale.date, invoice, student: sale.student, koc: sale.amount === 200000 ? 'PT' : 'Material',
-    amount: sale.amount, method, bank, kind, retail: true};
+    amount: sale.amount, method, bank, kind, retail: true, orders: [...sale.orders]};
 }
 
 export const receiptMethod = description => {
@@ -147,21 +145,27 @@ function buildReport(center, pml, retail, hd, unknownKinds) {
     if (/refund/i.test(row.type)) amount = -Math.abs(amount);
     const kind = paymentKinds.get(upper(method + '|' + bank)) ?? '';
     if (!kind && amount) unknownKinds.set(method + ' · ' + bank, (unknownKinds.get(method + ' · ' + bank) ?? 0) + 1);
-    left.push({date: row.date, invoice: row.invoice, student: row.student, koc: row.koc, amount, method, bank, kind});
+    left.push({date: row.date, invoice: row.invoice, student: row.student, koc: row.koc, amount, method, bank, kind, contract: clean(row.raw?.[4])});
   }
   for (const row of retail) {
-    if (!codes.has(upper(row.center))) continue;
+    if (!codes.has(upper(row.center)) || !counted(row)) continue;
     retailTotal += row.amount;
     if (row.invoice <= 0) continue;
     const sale = sales.get(row.invoice);
-    if (sale) sale.amount += row.amount;
-    else sales.set(row.invoice, {date: row.date, student: row.student, amount: row.amount, method: row.method});
+    if (sale) {
+      sale.amount += row.amount;
+      if (row.order) sale.orders.add(row.order);
+    } else sales.set(row.invoice, {date: row.date, student: row.student, amount: row.amount, method: row.method, orders: new Set(row.order ? [row.order] : [])});
   }
+  const known = {pml: raw, rt01: new Map(sales), hd: new Map()};
   for (const row of hd) {
     if (!invoiceBelongs(row.series, row.company, center)) continue;
     const entry = {date: row.date, invoice: row.number, buyer: row.buyer || row.customer, total: row.total};
     right.push(entry);
-    if (row.number > 0) issued.add(row.number);
+    if (row.number > 0) {
+      issued.add(row.number);
+      known.hd.set(row.number, row.total);
+    }
     if (words(row.status).includes('dieu chinh')) {
       const source = raw.get(row.number);
       adjustments.push({...entry, status: row.status, method: source?.method ?? '', bank: source?.bank ?? '', type: source?.type ?? ''});
@@ -187,11 +191,12 @@ function buildReport(center, pml, retail, hd, unknownKinds) {
     }
     rows.push({...entry, bill: takeBill ? bill : null});
   }
-  return {code: center.code, l07: center.l07, rows, adjustments, pmlTotal, retailTotal,
+  return {code: center.code, l07: center.l07, codes, known, rows, adjustments, pmlTotal, retailTotal,
     invoiceCount: right.length, invoiceTotal: right.reduce((sum, row) => sum + row.total, 0)};
 }
 
-function readLedger(rows, centers, ctb, info) {
+function readLedger({gl, ctb: tokensOf, hd, pml}, centers, info) {
+  const rows = gl?.rows ?? [], ctb = tokensOf?.rows ?? [];
   const active = new Map(centers.filter(center => center.l07).map(center => [center.l07, center.code]));
   const vouchers = new Map(), tokens = new Map(), byRef = new Map();
   for (const row of ctb) {
@@ -221,15 +226,23 @@ function readLedger(rows, centers, ctb, info) {
       current: info.has(row.date), id: receiptKey(method, row)};
   });
   for (const entry of ledger) push(byRef, entry.l07 + '|' + upper(entry.ref), entry);
-  return {ledger, tokens, byRef, linked};
+  // The rest only serves to tell the user where a receipt or an invoice was seen.
+  const group = (items, key) => items.reduce((map, item) => (push(map, key(item), item), map), new Map());
+  return {ledger, tokens, byRef, linked, loaded: {ctb: Boolean(tokensOf), hd: Boolean(hd)}, postings: group(rows, row => upper(row.ref)), left: group(gl?.skipped ?? [], row => upper(row.ref)),
+    ctbRefs: group(ctb, row => upper(row.ref)), dropped: group(pml?.skipped ?? [], row => row.invoice)};
+}
+
+// The receipts whose VN_DESC2 on CTB names this invoice.
+function refsOf(trade, center, books) {
+  const day = dayOf(trade.date);
+  if (!center.l07 || !day || trade.invoice <= 0 || trade.invoice >= 1e8 || !Number.isInteger(trade.invoice)) return undefined;
+  const suffix = dateDigits(day) + invoiceText(trade.invoice);
+  return [center.l07.slice(-3), center.prefix].filter(prefix => prefix?.length === 3)
+    .map(prefix => books.tokens.get(center.l07 + '|' + prefix + suffix)).find(Boolean);
 }
 
 function findPosting(trade, sheet, center, books, info) {
-  const day = dayOf(trade.date);
-  if (!center.l07 || !day || trade.invoice <= 0 || trade.invoice >= 1e8 || !Number.isInteger(trade.invoice)) return {};
-  const suffix = dateDigits(day) + invoiceText(trade.invoice);
-  const refs = [center.l07.slice(-3), center.prefix].filter(prefix => prefix?.length === 3)
-    .map(prefix => books.tokens.get(center.l07 + '|' + prefix + suffix)).find(Boolean);
+  const refs = refsOf(trade, center, books);
   if (!refs) return {};
   const current = [], later = [];
   for (const ref of refs) {
@@ -243,9 +256,23 @@ function findPosting(trade, sheet, center, books, info) {
     future: !current.length && later.length === 1 ? later[0] : null};
 }
 
-export function receiptNote(entry) {
+function traceInvoice(trade, center, known, books, owners) {
+  const refs = [...refsOf(trade, center, books) ?? []], among = map => refs.flatMap(ref => map.get(ref) ?? []), own = row => row.l07 === center.l07;
+  return {from: trade.retail ? 'RT01' : 'PML', hd: books.loaded.hd ? known.hd.get(trade.invoice) ?? null : undefined, refs: books.loaded.ctb ? refs : undefined,
+    gl: refs.flatMap(ref => books.byRef.get(center.l07 + '|' + ref) ?? []).map(entry => ({ref: entry.ref, no: entry.no, date: entry.date, amount: entry.amount, sheet: entry.method, current: entry.current, owner: owners.get(entry) ?? 0})),
+    other: among(books.postings).filter(row => !own(row)).map(({ref, no, l07}) => ({ref, no, l07})), skipped: among(books.left).filter(own).map(({ref, no, why}) => ({ref, no, why}))};
+}
+
+function traceReceipt(entry, {codes, known}, books) {
+  const voucher = voucherOf(entry.token), seen = map => voucher ? map.get(voucher.number) : undefined, brief = row => row && {amount: row.amount, date: row.date};
+  return {no: entry.no, inCtb: books.loaded.ctb ? entry.inCtb : undefined, others: entry.inCtb ? [] : [...new Set((books.ctbRefs.get(upper(entry.ref)) ?? []).map(row => row.l07).filter(Boolean))],
+    voucher: voucher && {number: voucher.number, date: voucher.date}, pml: brief(seen(known.pml)), rt01: brief(seen(known.rt01)), hd: books.loaded.hd ? seen(known.hd) ?? null : undefined,
+    dropped: seen(books.dropped)?.find(row => codes.has(upper(row.center)))?.status ?? ''};
+}
+
+export function receiptNote(entry, trace) {
   if (!entry.inCtb) return entry.ref + ' của GL · RUN112 dòng ' + entry.no + ' · Không thấy cặp BR + L07 ' + entry.l07 + ' trên CTB.';
-  if (voucherOf(entry.token)) return entry.ref + ' của GL = ' + entry.token + ' của CTB, không có trong PML.';
+  if (voucherOf(entry.token)) return entry.ref + ' của GL = ' + entry.token + ' của CTB, ' + (trace?.pml || trace?.rt01 ? 'PML có hóa đơn này nhưng chưa khớp.' : 'không có trong PML.');
   return entry.token ? entry.ref + ' của GL có nhiều VN_DESC2 trên CTB.' : entry.ref + ' của GL chưa có VN_DESC2 hợp lệ trên CTB.';
 }
 
@@ -283,6 +310,7 @@ function centerPayments(center, report, books, info, options, output) {
   });
   const claims = count(settled.filter(line => line.posting), line => line.posting);
   const used = new Set([...claims].filter(([, times]) => times === 1).map(([entry]) => entry));
+  const owners = new Map(settled.filter(line => line.posting).map(line => [line.posting, line.trade.invoice]));
 
   for (const sheet of sheets) {
     const lines = settled.filter(line => line.trade.kind === sheet);
@@ -293,6 +321,8 @@ function centerPayments(center, report, books, info, options, output) {
     for (const {trade, key, hand, posting, tracked, future} of lines) {
       const row = {sheet, l07: center.l07, center: center.code, id: key, date: trade.date, invoice: trade.invoice, student: trade.student,
         koc: trade.koc, amount: trade.amount, method: trade.method, bank: trade.bank, tone: '', state: '', now: 0, prior: 0};
+      if (trade.contract) row.contract = trade.contract;
+      if (trade.orders) row.orders = trade.orders;
       output.push(row);
       if (!options.ready) { row.state = 'Chưa nạp RUN112'; continue; }
       row.tone = 'orange';
@@ -328,12 +358,13 @@ function centerPayments(center, report, books, info, options, output) {
         row.state = marks.get(key) ? states.now : states.check;
       }
       if (row.tone === 'yellow') row.now = trade.amount;
+      if (row.tone !== 'green') row.trace = traceInvoice(trade, center, report.known, books, owners);
     }
     for (const entry of pending) {
-      const away = moved.has(entry.id);
+      const away = moved.has(entry.id), trace = traceReceipt(entry, report, books);
       output.push({sheet: away ? pendingSheet : sheet, from: sheet, l07: center.l07, center: center.code, id: '', ...withReceipt(entry),
-        now: 0, prior: 0, tone: 'orange', single: receiptCounts.get(entry.id) === 1,
-        state: away ? entry.ref + ' · Chuyển từ ' + sheet + ' · Chờ phân loại' : receiptNote(entry)});
+        now: 0, prior: 0, tone: 'orange', single: receiptCounts.get(entry.id) === 1, trace,
+        state: away ? entry.ref + ' · Chuyển từ ' + sheet + ' · Chờ phân loại' : receiptNote(entry, trace)});
     }
   }
 }
@@ -423,7 +454,7 @@ export function reconcile({period, directory, sources, decisions = emptyDecision
   const centers = completeCenters(centersOf(pml, directory), directory, {pml, retail, hd, ctb});
   const unknownKinds = new Map();
   const reports = centers.map(center => buildReport(center, pml, retail, hd, unknownKinds));
-  const books = readLedger(sources.gl?.rows ?? [], centers, ctb, info);
+  const books = readLedger(sources, centers, info), reportOf = new Map(reports.map(report => [report.code, report]));
   const userPairs = Object.entries(decisions.pairs);
   const pairs = new Map(userPairs.filter(([, br]) => br));
   const blocked = new Set(userPairs.filter(([, br]) => !br).map(([id]) => id));
@@ -448,7 +479,7 @@ export function reconcile({period, directory, sources, decisions = emptyDecision
     if (entry.prior > 0) prior.push({...entry, month: entry.prior});
     else if (entry.method === pendingSheet && !paired.has(entry.id)) {
       payments.push({sheet: pendingSheet, l07: entry.l07, center: entry.center, id: '', ...withReceipt(entry), now: 0, prior: 0, tone: 'orange',
-        single: repeats.get(entry.id) === 1, state: 'RUN112 dòng ' + entry.no + ' · Chưa xác định Card/Cash/Trans từ diễn giải.'});
+        single: repeats.get(entry.id) === 1, trace: traceReceipt(entry, reportOf.get(entry.center), books), state: 'RUN112 dòng ' + entry.no + ' · Chưa xác định Card/Cash/Trans từ diễn giải.'});
     }
   }
   linkInvoices(payments, info);
@@ -456,7 +487,9 @@ export function reconcile({period, directory, sources, decisions = emptyDecision
 
   const warnings = [];
   const active = new Set(centers.map(center => upper(center.code)).concat(centers.map(center => upper(center.alias)).filter(Boolean)));
-  const outside = [...new Set(retail.filter(row => !active.has(upper(row.center))).map(row => row.center))];
+  const outside = [...new Set(retail.filter(row => !active.has(upper(row.center)) && (counted(row) || saleOf(row).paid)).map(row => row.center))];
+  const others = otherProducts(centers, retail);
+  if (others.size) warnings.push('RT01 có mã sản phẩm ngoài B, PT, AE đã Paid nhưng chưa có hóa đơn: ' + [...others].map(([code, n]) => code + ' (' + n + ' dòng)').join(', ') + '.');
   if (unknownKinds.size) warnings.push('Payment List có cách thu chưa biết: ' + [...unknownKinds].map(([name, n]) => name + ' (' + n + ' dòng)').join(', ') + '.');
   if (outside.length) warnings.push('RT01 có ' + outside.length + ' center không có trong Payment List nên chưa vào đối soát: ' + outside.join(', ') + '.');
   if (sources.hd && !reports.some(report => report.invoiceCount)) warnings.push('Hóa đơn bán ra chưa có dòng nào khớp ký hiệu của các center.');
@@ -466,6 +499,6 @@ export function reconcile({period, directory, sources, decisions = emptyDecision
     const missing = missingFields(center).filter(label => label !== 'ký hiệu hóa đơn' || sources.hd);
     if (missing.length) warnings.push(center.code + ' thiếu ' + missing.join(', ') + '.');
   }
-  return {period, centers, reports, payments, prior, warnings, ready: options.ready, linked: books.linked};
+  return {period, centers, reports, payments, orders: openOrders(centers, retail), prior, warnings, ready: options.ready, linked: books.linked};
 }
 

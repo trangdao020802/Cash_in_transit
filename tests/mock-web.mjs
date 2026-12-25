@@ -75,7 +75,7 @@ const pagerScript = `const pager = (page, last, go) => {
 
 // What the live page calls the columns that its exported file names otherwise.
 const onlineNames = {'Contract No': 'Contract code', 'Contract type name': 'Contract type', 'Contract business type': 'Business type', 'Status E-invoice': 'Invoice status'};
-export const contractOf = ({branch, number}) => branch.prefix + '2610-' + (number % 2 ? 'CT' : 'DEP') + '-' + pad(number, 7);
+export const contractOf = ({branch, number, contract}) => contract ?? branch.prefix + '2610-' + (number % 2 ? 'CT' : 'DEP') + '-' + pad(number, 7);
 export const contractUrl = row => row.path ?? '/' + (row.number % 2 ? 'contract' : 'deposit') + '/detail/' + (Number(centerId(row.branch.center)) * 1000 + row.number);
 
 // The Hub's Payment List leaves Region blank whatever the address says, but follows the address:
@@ -105,6 +105,9 @@ function paymentPage(url, data, mode) {
     }, ${mode === 'slow' ? 6000 : 300});`);
 }
 
+export const orderOf = (row, index) => 'I' + row.branch.l07 + 'EC' + (index >> 1);
+export const orderUrl = code => 'https://hub24.apollo.vn:3333/order/detail/' + code.replace(/\D/g, '');
+
 // The second table has a heading of two rows, a total on its first line, a selection column without
 // a name, and one order code spanning the products of the order. `mode` is what the address can do:
 // 'address' takes centers and pageSize, 'plain' takes neither, 'first' reads only the first center.
@@ -114,7 +117,7 @@ function retailPage(url, data, mode, lag) {
   const asked = (query.get('centers') ?? '').split('_').filter(Boolean), kept = mode === 'plain' ? [] : mode === 'first' ? asked.slice(0, 1) : asked;
   const size = mode === 'plain' ? 6 : Number(query.get('pageSize') || 6);
   const rows = !ok ? [] : data.sales.filter(row => !kept.length || kept.includes(centerId(row.branch.center))).map((row, index) => retailColumns.map(name => ({'Center code': row.branch.center, 'Center name': 'Center', 'Student name': row.student,
-    'Order code': 'I' + row.branch.l07 + 'EC' + (index >> 1), 'E-invoice': row.number, 'Payment date': '10/' + row.day + '/2026', Status: 'Paid', 'Product code': 'SP' + index, 'Product name': 'Sách', Quantity: 1,
+    'Order code': row.bare ? orderOf(row, index) : '<a href="' + orderUrl(orderOf(row, index)) + '">' + orderOf(row, index) + '</a>', 'E-invoice': row.number, 'Payment date': '10/' + row.day + '/2026', Status: row.status ?? 'Paid', 'Product code': row.product ?? 'SP' + index, 'Product name': 'Sách', Quantity: 1,
     Price: money(row.amount), Amount: money(row.amount), 'Payment method': row.method}[name] ?? '')));
   return html('<h3>Tổng hợp</h3>' + table(['Center code', 'Order code', 'E-invoice', 'Payment method', 'Amount'], [['HN5.NVL', '1', '1', 'x', '1']]) + '<h3>Báo cáo Đơn hàng và Thanh toán</h3><div id="grid"></div>',
     `const rows = ${JSON.stringify(rows)}, heads = ${JSON.stringify(retailColumns)}, size = ${size};

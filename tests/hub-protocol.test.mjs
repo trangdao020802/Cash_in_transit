@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {centerIds, regions} from '../dist/centers.mjs';
-import {contractLinks, hubJob, hubScopes, paymentUrl, retailUrl, sunRanges, taxRow, taxScope} from '../dist/hub-protocol.mjs';
+import {contractLinks, hubJob, hubScopes, orderLinks, paymentUrl, retailUrl, sunRanges, taxRow, taxScope} from '../dist/hub-protocol.mjs';
 import {serialOf} from '../dist/domain.mjs';
 import {day} from './fixtures.mjs';
 
@@ -42,13 +42,22 @@ test('hóa đơn cổng thuế đổi sang giờ Việt Nam và cột của shee
 test('link hợp đồng lấy đúng địa chỉ Hub đã gắn, không tự suy ra', () => {
   const hub = 'https://hub24.apollo.vn:7777';
   const links = list => contractLinks(list).links;
-  assert.deepEqual(links([['NVL2610-CT-0001', hub + '/contract/detail/51'], ['NVL2610-DEP-0002', hub + '/deposit/view?id=62'], ['NVL2610-CT-0001', hub + '/contract/detail/51']]),
+  assert.deepEqual(links([['NVL2610-CT-0001', hub + '/contract/detail/51'], ['nvl2610-dep-0002', hub + '/deposit/view?id=62'], ['NVL2610-CT-0001', hub + '/contract/detail/51']]),
     {'NVL2610-CT-0001': hub + '/contract/detail/51', 'NVL2610-DEP-0002': hub + '/deposit/view?id=62'});
-  for (const url of ['javascript:alert(1)', 'https://example.com/contract/detail/51', 'https://hub24.apollo.vn:10000/contract/detail/51', hub + '/deposit/detail/51', hub + '/contract/detail/51?token=x',
-    hub + '/contract/detail/51#x', 'https://a:b@hub24.apollo.vn:7777/contract/detail/51', hub + '/contract/list', '']) assert.deepEqual(links([['NVL2610-CT-0001', url]]), {}, url);
+  for (const url of ['javascript:alert(1)', 'https://example.com/contract/detail/51', 'https://hub24.apollo.vn:10000/contract/detail/51', hub + '/contract/detail/51?token=x', hub + '/contract/detail/0',
+    'https://a:b@hub24.apollo.vn:7777/contract/detail/51', hub + '/contract/list', '']) assert.deepEqual(links([['NVL2610-CT-0001', url]]), {}, url);
   assert.deepEqual(links([['Xem', hub + '/contract/detail/51']]), {});
-  // One code with two IDs, or two codes with one ID, leaves the codes without a link.
-  assert.deepEqual(links([['NVL2610-CT-0001', hub + '/contract/detail/51'], ['NVL2610-CT-0001', hub + '/contract/detail/52'], ['NVL2610-CT-0003', hub + '/contract/detail/53']]), {'NVL2610-CT-0003': hub + '/contract/detail/53'});
-  assert.deepEqual(links([['NVL2610-CT-0001', hub + '/contract/detail/51'], ['NVL2610-CT-0002', hub + '/contract/detail/51']]), {});
-  assert.equal(contractLinks([['NVL2610-CT-0001', hub + '/hop-dong/51?ma=abc']]).odd, '/hop-dong/#?ma');
+  // A contract paid several times carries the payment in its address; the first address is kept.
+  assert.deepEqual(links([['NVL2610-CT-0001', hub + '/contract/detail/51?paymentId=7'], ['NVL2610-CT-0001', hub + '/contract/detail/51?paymentId=8&tab=fee'], ['NVL2610-CT-0003', hub + '/deposit/detail/53#history']]),
+    {'NVL2610-CT-0001': hub + '/contract/detail/51?paymentId=7', 'NVL2610-CT-0003': hub + '/deposit/detail/53#history'});
+  // A later row can carry the link the first one lacks.
+  assert.deepEqual(contractLinks([['NVL2610-CT-0001', ''], ['NVL2610-CT-0001', hub + '/contract/detail/51'], ['NVL2610-CT-0002', ''], ['NVL2610-CT-0003', hub + '/hop-dong/51?ma=abc']]),
+    {links: {'NVL2610-CT-0001': hub + '/contract/detail/51'}, bare: 1, odd: 1, shape: '/hop-dong/#?ma'});
+});
+
+test('link phiếu RT01 nhận địa chỉ Hub ở mọi cổng, trừ chính trang báo cáo', () => {
+  const shop = 'https://hub24.apollo.vn:3333', order = 'IHN0005.NVLEC2612000001';
+  for (const url of [shop + '/order/detail/9', 'https://hub24.apollo.vn:7777/retail/order?id=9', shop + '/#/order/9']) assert.deepEqual(orderLinks([[order, url]]).links, {[order]: url}, url);
+  for (const url of ['javascript:void(0)', 'https://example.com/order/9', 'http://hub24.apollo.vn:3333/order/9', shop + '/retailreport/book-gift-pt-fee?regionId=1#', shop + '/', shop + '/order/9?access_token=x']) assert.deepEqual(orderLinks([[order, url]]).links, {}, url);
+  assert.deepEqual(orderLinks([[order, '', shop + '/invoice/12']]), {links: {}, bare: 1, odd: 0, shape: '/invoice/#'});
 });
