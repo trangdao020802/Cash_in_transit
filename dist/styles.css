@@ -305,6 +305,11 @@ input[type="number"], input[type="text"] { min-height: 33px; padding: 5px 8px; c
 .payment-table .tone-orange td { background: #fff3ea; }
 .payment-table tbody tr:hover td { background: #fdf0f4; }
 .button.small { height: 30px; padding-inline: 10px; }
+.raw-table { width: max-content; min-width: 100%; }
+.raw-table td { max-width: 320px; padding-block: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.raw-table a { color: var(--blue-ink); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+#raw-list .control-note { margin: 0; border-inline: 0; border-radius: 0; }
+.tool-note { color: var(--muted); font-size: 12px; }
 .center-table { min-width: 960px; }
 .center-table td { padding: 5px 8px; }
 .center-table input { width: 100%; min-width: 96px; border-color: transparent; background: transparent; }

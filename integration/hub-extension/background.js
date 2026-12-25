@@ -1,7 +1,7 @@
 import {regions} from './centers.mjs';
 import {upper} from './domain.mjs';
 import {
-  hubJob, hubMatch, hubOrigin, hubScopes, lateDays, maxRows, paymentPath, paymentUrl, retailOrigin, retailPath, retailSizes, retailUrl, sunColumns,
+  contractLinks, hubJob, hubMatch, hubOrigin, hubScopes, lateDays, maxRows, paymentPath, paymentUrl, retailOrigin, retailPath, retailSizes, retailUrl, sunColumns,
   sunPageSize, sunParams, sunPath, sunRanges, sunUrl, taxColumns, taxOrigin, taxRow, taxScope, todaySerial
 } from './hub-protocol.mjs';
 import {
@@ -306,7 +306,7 @@ function deliver(run, headers, rows, extra = {}) {
 }
 
 const plainName = value => value.toLowerCase().replace(/[^a-z0-9]/g, '');
-const paymentSpec = {path: paymentPath, query: {}, loose: true, anchor: ['centercode', 'invoicedate', 'vatinvoiceno'], keys: ['centercode', 'invoicedate'],
+const paymentSpec = {path: paymentPath, query: {}, loose: true, anchor: ['centercode', 'invoicedate', 'vatinvoiceno'], keys: ['centercode', 'invoicedate'], links: true,
   columns: pmlColumns.map(plainName)};
 const range = job => ({fromDate: job.from, toDate: job.to});
 const allCenters = new Set(regions.nationwide.centers.map(upper));
@@ -354,7 +354,11 @@ async function readPayments(run) {
   }
   const rows = parts.flatMap(part => part.rows);
   if (!rows.length) throw Error('Payment List không có dòng nào cho Region ' + place + ' và ' + job.centers.length + ' center đã chọn trong kỳ này.');
-  deliver(run, parts.find(part => part.count).headers, rows, {notes});
+  const {headers} = parts.find(part => part.count), {links, odd} = contractLinks(parts.flatMap(part => part.links));
+  const column = headers.findIndex(label => ['contractcode', 'contractno'].includes(plainName(label)));
+  const bare = new Set(rows.map(row => upper(row[column])).filter(code => code && !links[code]));
+  if (bare.size) notes.push('Chưa gắn được link cho ' + bare.size + ' mã hợp đồng.' + (odd ? ' Địa chỉ trên Hub có dạng ' + odd + '.' : ''));
+  deliver(run, headers, rows, {notes, links});
 }
 
 async function readRetail(run) {

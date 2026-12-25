@@ -12,7 +12,7 @@ const place = (columns, values) => columns.map(name => values[name] ?? '');
 const sheet = (name, rows, first = 1) => [{name, rows: rows.map((cells, index) => ({no: first + index, cells}))}];
 
 export const pmlRow = (center, date, invoice, amount, method, bank = '', extra = {}) => place(pmlColumns, {
-  'Center code': center, 'Payment type': 'New', 'Invoice date': date, 'VAT Invoice No.': String(invoice).padStart(7, '0'),
+  'Center code': center, 'Payment type': 'New', 'Status E-invoice': 'Paid', 'Invoice date': date, 'VAT Invoice No.': String(invoice).padStart(7, '0'),
   'Student Name': 'Học viên ' + invoice, KOC: 'Primary', 'Final payment invoice amount': amount, Method: method, 'Card Type Bank': bank, ...extra});
 export const pmlSheets = rows => sheet('PML', [['Payment list report'], pmlColumns, ...rows], 3);
 export const retailRow = (center, date, invoice, amount, method, extra = {}) => place(retailColumns, {

@@ -1,9 +1,9 @@
 import {centerIds, centerScope, regions} from './centers.mjs';
-import {clean, periodInfo, serialOf} from './domain.mjs';
+import {clean, periodInfo, serialOf, upper} from './domain.mjs';
 import {hdColumns} from './sources.mjs';
 
 export const hubChannel = 'zhn-hub/v2';
-export const hubVersion = '2.3.1';
+export const hubVersion = '2.4.0';
 export const hubMatch = 'https://hub24.apollo.vn/*';
 export const hubOrigin = 'https://hub24.apollo.vn:7777';
 export const retailOrigin = 'https://hub24.apollo.vn:3333';
@@ -49,6 +49,41 @@ export function hubScopes({centers}) {
 // Centers go into a Hub address as IDs joined by "_", and `ps` is the number of rows on a page.
 export function paymentUrl(job, {regionId, ids}, size) {
   return hubOrigin + paymentPath + '?' + new URLSearchParams({fromDate: job.from, toDate: job.to, region: regionId, centers: ids.join('_'), ps: size});
+}
+
+const documents = {CT: 'contract', DEP: 'deposit'};
+function documentUrl(kind, value) {
+  try {
+    const {href, origin, pathname, searchParams, username, password, hash} = new URL(value), ids = [...searchParams.values()];
+    const [, place, id] = /^\/(contract|deposit)\/[a-z]{1,40}(?:\/(\d{1,15}))?\/?$/i.exec(pathname) ?? [];
+    return origin === hubOrigin && !username && !password && !hash && place?.toLowerCase() === documents[kind] && (id || ids.length) && ids.every(item => /^\d{1,15}$/.test(item)) ? href : '';
+  } catch {
+    return '';
+  }
+}
+
+// Turns the [text, address] anchors of Payment List into {code: address}. The address, with its ID,
+// is always the one the Hub put on that code. A code with two IDs, or an ID with two codes, gets no
+// link. `odd` is the shape of an address that was not accepted, without its values.
+export function contractLinks(anchors) {
+  const links = new Map(), owners = new Map(), unclear = new Set();
+  let odd = '';
+  for (const [text, address] of anchors) {
+    const code = upper(text), kind = /^[A-Z0-9]+-(CT|DEP)-\d{4,20}$/.exec(code)?.[1];
+    if (!kind) continue;
+    const url = documentUrl(kind, address);
+    if (!url) {
+      const {pathname = '', searchParams} = URL.canParse(address) ? new URL(address) : {};
+      odd ||= pathname.replace(/\d+/g, '#') + (searchParams?.size ? '?' + [...searchParams.keys()].join('&') : '');
+      continue;
+    }
+    const other = owners.get(url);
+    if (other && other !== code) unclear.add(code).add(other);
+    if (links.has(code) && links.get(code) !== url) unclear.add(code);
+    links.set(code, url);
+    owners.set(url, code);
+  }
+  return {links: Object.fromEntries([...links].filter(([code]) => !unclear.has(code))), odd};
 }
 
 // RT01 is another application, so the size and page are written under every usual name.

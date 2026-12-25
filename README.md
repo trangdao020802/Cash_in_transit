@@ -7,8 +7,9 @@ Web đối soát Payment List, RT01 và hóa đơn bán ra với tiền về tr�
 1. Mở Hub trên một tab, đăng nhập và để tab đó mở. **Nạp dữ liệu**: chọn kỳ, vùng và center, bấm **Lấy Payment List, RT01, CTB**.
 2. Mở trang thuế trên một tab, rồi lấy hóa đơn bán ra cho từng tài khoản. Đăng nhập và gõ captcha trên trang thuế; công cụ **Tải HĐ hàng loạt** tự chạy rồi trả danh sách về web, khoảng 6 giây cho mỗi 50 hóa đơn.
 3. Chọn file RUN112. Web đọc sheet `RUN112`: tiêu đề ở dòng 7, dữ liệu từ dòng 8. Lọc xong không còn dòng nào thì web không nạp, và báo cột cùng giá trị đã loại các dòng đó.
-4. **Ghép BR**: xử lý các dòng cần kiểm tra. Hóa đơn và BR khác phương thức (ví dụ Hub ghi Card, BR ghi Trans) hoặc lệch tối đa 1.000 đ không tự ghép; khi cùng center và cùng số hóa đơn theo VN_DESC2, mở một trong hai dòng để ghép tay. Số lệch vẫn nằm trong CHECK. **Bút toán 113**: nhập số JV rồi tải file.
-5. **Kết quả**: tải file từng center (ZIP) hoặc file cả kỳ.
+4. **Dữ liệu gốc**: xem lại các dòng đã nạp của từng nguồn, tìm theo mã, tên, ngày hoặc số tiền. Mã ở cột Contract code của Payment List mở hồ sơ trên Hub.
+5. **Ghép BR**: xử lý các dòng cần kiểm tra. Hóa đơn và BR khác phương thức (ví dụ Hub ghi Card, BR ghi Trans) hoặc lệch tối đa 1.000 đ không tự ghép; khi cùng center và cùng số hóa đơn theo VN_DESC2, mở một trong hai dòng để ghép tay. Số lệch vẫn nằm trong CHECK. Tab **113 tháng này** gom các hóa đơn của Card, Trans và Cash được đưa vào 113. **Bút toán 113**: nhập số JV rồi tải file.
+6. **Kết quả**: tải file từng center (ZIP) hoặc file cả kỳ.
 
 Danh mục center (L07, TK 131, ký hiệu hóa đơn, business) của 40 center đã ghi sẵn trong `dist/center-directory.mjs`, không cần nạp. Khi danh mục đổi, bấm **Cập nhật từ file** ở trang **Nạp dữ liệu** và chọn file Center (các cột `center`, `l07`, `ký hiệu hóa đơn`, `tk 131`, `business`) hoặc workbook, hoặc sửa ở trang **Center**; trình duyệt nhớ phần đã sửa. Mọi nguồn lấy từ web cũng nhận file xuất tay.
 
@@ -24,12 +25,14 @@ Danh mục center (L07, TK 131, ký hiệu hóa đơn, business) của 40 center
 
 ## Tiện ích
 
-Việc lấy dữ liệu từ web cần tiện ích **ZHN · Kết nối Hub** bản 2.3.1. Tải và cài theo hướng dẫn ở trang **Nạp dữ liệu**; ai đang dùng bản cũ phải gỡ và cài lại. Tiện ích đọc trang bằng phiên đăng nhập sẵn có của trình duyệt, không lưu và không gửi mật khẩu.
+Việc lấy dữ liệu từ web cần tiện ích **ZHN · Kết nối Hub** bản 2.4.0. Tải và cài theo hướng dẫn ở trang **Nạp dữ liệu**; ai đang dùng bản cũ phải gỡ và cài lại. Tiện ích đọc trang bằng phiên đăng nhập sẵn có của trình duyệt, không lưu và không gửi mật khẩu.
 
 Tiện ích không tạo tab nào. Báo cáo Hub được mở trong một khung ẩn của tab Hub đang mở, đọc xong thì gỡ khung; trang trên tab đó giữ nguyên. Chưa có tab Hub hoặc phiên đã hết thì web nhắc mở hoặc đăng nhập rồi tự lấy tiếp.
 
 - **Center**: CenterId của 101 center ghi sẵn trong `dist/centers.mjs` và được đưa thẳng vào địa chỉ. Region 1 là North, 2 là South; Nationwide được đọc lần lượt hai vùng rồi gộp lại. Hub mở center mới thì thêm mã và CenterId vào file này.
 - **Payment List**: mở `/report/PaymentList?fromDate=…&toDate=…&region=1&centers=87_98_85_12&ps=50`, đọc tổng số dòng ở chân bảng, rồi mở lại đúng địa chỉ đó với `ps=<tổng>`. Không lật trang. Số dòng đọc được khác tổng Hub báo thì web không nạp.
+- **Chỉ hóa đơn Paid**: tên tham số của bộ lọc E-invoice Status trên địa chỉ chưa biết, nên web đọc đủ dòng rồi chỉ giữ dòng có Invoice status là `Paid` và ghi số dòng Adjusted, Cancelled đã bỏ. File Payment List nạp tay cũng theo quy tắc này.
+- **Link hợp đồng**: lấy đúng địa chỉ Hub đã gắn trên mã CT hoặc DEP trong bảng Payment List, theo quy tắc của PROMOTION: đúng máy chủ Hub, đúng loại hồ sơ, mỗi mã một ID. Web không tự suy ra ID; mã nào không có link hợp lệ thì để chữ thường.
 - **RT01**: dùng cùng CenterId và thử các tên tham số cỡ trang thường gặp, không được thì lật từng trang. Trang không lọc theo center thì web tải cả vùng rồi giữ center đã chọn.
 - Khi lỗi, mục **Chi tiết kỹ thuật** mô tả cấu tạo trang (số bảng, nút trang, tên tham số), không có dữ liệu khách hàng.
 
@@ -55,6 +58,7 @@ Web dùng Aptos Narrow có sẵn trên máy; font này của Microsoft nên khô
 | --- | --- |
 | `app.mjs`, `worker.mjs` | Giao diện; tính toán và lưu dữ liệu theo kỳ |
 | `sources.mjs`, `workbook.mjs` | Đọc và kiểm tra từng nguồn |
+| `raw-data.mjs` | Bảng của trang Dữ liệu gốc |
 | `reconcile.mjs`, `reports.mjs` | Ghép BR, 113; CHECK, TOTAL_PUB, bút toán |
 | `export-files.mjs`, `xlsx-export.mjs` | Lập file Excel |
 | `centers.mjs`, `center-directory.mjs` | Center của từng vùng; L07, TK 131, ký hiệu và business của từng center |

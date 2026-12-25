@@ -73,6 +73,11 @@ const pagerScript = `const pager = (page, last, go) => {
     return list;
   };`;
 
+// What the live page calls the columns that its exported file names otherwise.
+const onlineNames = {'Contract No': 'Contract code', 'Contract type name': 'Contract type', 'Contract business type': 'Business type', 'Status E-invoice': 'Invoice status'};
+export const contractOf = ({branch, number}) => branch.prefix + '2610-' + (number % 2 ? 'CT' : 'DEP') + '-' + pad(number, 7);
+export const contractUrl = row => row.path ?? '/' + (row.number % 2 ? 'contract' : 'deposit') + '/detail/' + (Number(centerId(row.branch.center)) * 1000 + row.number);
+
 // The Hub's Payment List leaves Region blank whatever the address says, but follows the address:
 // region, centers and ps. `mode` is what goes differently: 'late' gains a payment after the first
 // visit, 'capped' shows 30 rows at most, 'slow' takes six seconds.
@@ -82,7 +87,7 @@ function paymentPage(url, data, mode) {
   const all = (inPeriod ? data.payments : []).filter(({branch}) => side.includes(branch.center) && ids.includes(centerId(branch.center)));
   const asked = Number(query.get('ps') || 20), size = mode === 'capped' ? Math.min(asked, 30) : asked, total = all.length - (mode === 'late' && asked === 50 ? 1 : 0);
   const rows = all.slice(0, Math.min(size, total)).map((row, index) => pmlColumns.map(name => ({'No.': index + 1, 'Center code': row.branch.center, 'Payment type': 'New',
-    'Invoice date': pad(row.day) + '/10/2026', 'VAT Invoice No.': pad(row.number, 7), 'Student Name': row.student, KOC: 'Primary', 'Final payment invoice amount': money(row.amount),
+    'Contract No': '<a href="' + contractUrl(row) + '">' + contractOf(row) + '</a>', 'Status E-invoice': row.status ?? 'Paid', 'Invoice date': pad(row.day) + '/10/2026', 'VAT Invoice No.': pad(row.number, 7), 'Student Name': row.student, KOC: 'Primary', 'Final payment invoice amount': money(row.amount),
     Method: row.method, 'Card Type Bank': row.bank}[name] ?? '')));
   return html('<div><label>Region</label><select id="region"><option value="?" selected></option><option>North</option><option>South</option></select></div><button type="button">Search</button>' +
     '<table><tr><td>From</td><td>To</td></tr><tr><td colspan="51">Center summary</td></tr></table><div id="report"></div>' +
@@ -94,7 +99,7 @@ function paymentPage(url, data, mode) {
     setTimeout(() => {
       window.jQuery.active = 0;
       const report = document.getElementById('report');
-      report.innerHTML = '<table><thead>' + line('th', ${JSON.stringify(pmlColumns)}) + '</thead><tbody>' + rows.map(cells => line('td', cells)).join('') + '</tbody></table>' +
+      report.innerHTML = '<table><thead>' + line('th', ${JSON.stringify(pmlColumns.map(name => onlineNames[name] ?? name))}) + '</thead><tbody>' + rows.map(cells => line('td', cells)).join('') + '</tbody></table>' +
         (rows.length ? '<div>Showing 1 to ' + rows.length + ' of ' + total.toLocaleString('en-US') + ' entries</div>' : '');
       if (rows.length) report.append(pager(1, last, () => {}));
     }, ${mode === 'slow' ? 6000 : 300});`);

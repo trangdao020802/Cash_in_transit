@@ -23,7 +23,7 @@ const $ = selector => document.querySelector(selector);
 const content = $('#content'), drawer = $('#detail'), drawerBody = $('#detail-content'), confirmation = $('#confirmation'), fileInput = $('#file');
 for (const node of document.querySelectorAll('[data-icon]')) node.innerHTML = icon(node.dataset.icon);
 
-const names = {load: 'Nạp dữ liệu', result: 'Kết quả', receipts: 'Ghép BR', journal: 'Bút toán 113', centers: 'Center'};
+const names = {load: 'Nạp dữ liệu', data: 'Dữ liệu gốc', result: 'Kết quả', receipts: 'Ghép BR', journal: 'Bút toán 113', centers: 'Center'};
 const sheetFile = '.xlsx,.xlsm,.csv,.tsv,.txt';
 const slots = {
   pml: {name: 'Payment List', from: 'Hub · Payment List', job: 'pml'},
@@ -33,13 +33,19 @@ const slots = {
   hd2: {name: 'Hóa đơn bán ra · tài khoản 2', from: 'Công cụ Tải HĐ hàng loạt trên trang thuế', job: 'hd', other: 'hd1'},
   gl: {name: 'RUN112', from: 'File sổ GL tài khoản 112 · sheet RUN112, dữ liệu từ dòng 8'}
 };
-const paymentTabs = ['Card', 'Trans', 'Cash', 'BR chờ phân loại', '113 tháng trước'];
+// Short names and what was left out of each source, for the page that shows the loaded rows.
+const sourceTabs = {
+  pml: ['Payment List', ''], retail: ['RT01', ''], ctb: ['CTB', 'Chỉ gồm các dòng có mã BR.'],
+  hd1: ['HĐ tài khoản 1', ''], hd2: ['HĐ tài khoản 2', ''], gl: ['RUN112', 'Chỉ gồm các BR học phí đạt điều kiện lọc của file.']
+};
+const pendingTab = 'BR chờ phân loại', nowTab = '113 tháng này', priorTab = '113 tháng trước';
+const paymentTabs = ['Card', 'Trans', 'Cash', pendingTab, nowTab, priorTab];
 const paymentFilters = {
   all: ['Tất cả', () => true], review: ['Cần xử lý', row => row.tone === 'orange'], choose: ['Có BR để chọn', row => (row.choices && !row.ref) || (row.across && !(row.id && row.ref))],
   now: ['113 tháng này', row => row.now], matched: ['Đã khớp', row => row.tone === 'green']
 };
 
-const ui = {view: null, busy: '', sheet: 'Card', filter: 'all', center: '', query: '', page: 1, journalPage: 1, centerFilter: 'present', centerQuery: '', file: null};
+const ui = {view: null, busy: '', sheet: 'Card', filter: 'all', center: '', query: '', page: 1, journalPage: 1, centerFilter: 'present', centerQuery: '', file: null, raw: {slot: 'pml', query: '', page: 1, turn: 0}};
 const hub = {version: '', old: false, job: null, stop: false, errors: {}, details: {}};
 
 /* Worker requests */
@@ -155,7 +161,7 @@ async function pull(list) {
       const meta = {origin: 'web', name: slots[slot].from, notes: data.notes ?? [], accounts: data.accounts, region: settings.region, centers: settings.centers};
       if (source === 'hd') delete meta.centers;
       while (ui.busy) await new Promise(resolve => setTimeout(resolve, 100));
-      const done = await change('source', {slot, sheets: [{name: source.toUpperCase(), rows: table}], meta}, 'Đang kiểm tra ' + slots[slot].name);
+      const done = await change('source', {slot, sheets: [{name: source.toUpperCase(), rows: table}], meta, links: data.links}, 'Đang kiểm tra ' + slots[slot].name);
       if (done instanceof Error) hub.errors[slot] = done.message;
     } catch (error) {
       if (!hub.stop) {
@@ -250,6 +256,43 @@ function renderLoad() {
     (ready ? setup() : '') + (Object.keys(ui.view.slots).length ? '<div class="danger-line">' + button('Xóa dữ liệu kỳ ' + info.label, 'clear', {tone: 'ghost', disabled: locked}) + '</div>' : '');
 }
 
+/* Source data page */
+function renderData() {
+  const loaded = Object.keys(slots).filter(slot => ui.view.slots[slot]), title = 'Dữ liệu gốc kỳ ' + periodInfo(ui.view.period).label;
+  if (!loaded.length) return heading(title) + '<section class="panel empty"><strong>Chưa có dữ liệu của kỳ này</strong>Lấy dữ liệu từ web hoặc chọn file trước.<br><a class="button primary" href="#load">Nạp dữ liệu</a></section>';
+  if (!loaded.includes(ui.raw.slot)) Object.assign(ui.raw, {slot: loaded[0], query: '', page: 1});
+  const [name, about] = sourceTabs[ui.raw.slot];
+  return heading(title, 'Các dòng web đã nạp và đang dùng để đối soát, chỉ để xem.') + '<section class="panel"><div class="tab-row">' +
+    segments(loaded.map(slot => [slot, sourceTabs[slot][0] + ' · ' + number.format(ui.view.slots[slot].count)]), ui.raw.slot, 'raw-slot') + '</div><div class="check-tools">' +
+    '<input type="search" data-input="raw-query" value="' + esc(ui.raw.query) + '" placeholder="Tìm trong ' + esc(name) + '" aria-label="Tìm trong ' + esc(name) + '">' + (about ? '<span class="tool-note">' + esc(about) + '</span>' : '') +
+    '</div><div id="raw-list"></div></section>';
+}
+
+const rawCell = ({kind}, value, links) => {
+  if (kind === 'date') return '<td>' + dateText(value) + '</td>';
+  if (kind === 'money') return '<td class="money">' + (typeof value === 'number' ? number.format(value) : esc(value)) + '</td>';
+  const text = esc(value);
+  if (kind === 'contract' && links[value]) return '<td><a href="' + esc(links[value]) + '" target="_blank" rel="noopener noreferrer">' + text + '</a></td>';
+  return '<td' + (text.length > 40 ? ' title="' + text + '"' : '') + '>' + text + '</td>';
+};
+
+// The rows stay in the worker, which hands over one page of them at a time.
+async function showRaw() {
+  const {slot, query, page} = ui.raw, turn = ++ui.raw.turn;
+  let markup;
+  try {
+    const {value} = await ask('raw', {slot, query, page}), {columns, rows, links, bare, count, size} = value;
+    if (turn === ui.raw.turn) ui.raw.page = value.page;
+    markup = (bare ? notes([number.format(bare) + ' mã hợp đồng chưa có link. Link chỉ có khi lấy Payment List từ web bằng tiện ích ' + hubVersion + '.']) : '') +
+      (rows.length ? table(columns.map(column => esc(column.name)), rows.map(row => '<tr>' + row.map((item, index) => rawCell(columns[index], item, links)).join('') + '</tr>'), {className: 'raw-table', label: sourceTabs[slot][0]})
+        : '<div class="empty"><strong>Không có dòng phù hợp</strong>' + (query ? 'Đổi nội dung tìm để xem dòng khác.' : '') + '</div>') + pager(count, value.page, size, 'raw-page');
+  } catch (error) {
+    markup = '<div class="empty"><strong>Chưa đọc được dữ liệu</strong>' + esc(error.message) + '</div>';
+  }
+  const list = $('#raw-list');
+  if (list && turn === ui.raw.turn) list.innerHTML = markup;
+}
+
 /* Result page */
 function renderResult() {
   const {result} = ui.view;
@@ -289,7 +332,8 @@ const inScope = row => (!ui.center || row.center === ui.center) && (!ui.query ||
   (/^\d[\d.,]*$/.test(ui.query) && String(row.amount ?? row.base ?? '').startsWith(ui.query.replace(/[.,]/g, ''))));
 function paymentRows() {
   const {result} = ui.view;
-  if (ui.sheet === paymentTabs[4]) return result.prior.filter(inScope);
+  if (ui.sheet === priorTab) return result.prior.filter(inScope);
+  if (ui.sheet === nowTab) return result.payments.filter(row => row.now && inScope(row));
   return result.payments.filter(row => row.sheet === ui.sheet && inScope(row) && paymentFilters[ui.filter][1](row));
 }
 const stateText = row => row.tone !== 'green' ? row.state : row.auto ? 'Cặp cùng tiền duy nhất' : row.state === 'Khớp thủ công' ? 'Bạn đã chọn' + (row.receiptSheet ? ' · BR ở tab ' + row.receiptSheet : '') + (row.gap ? ' · ' + gapText(row.gap) : '') : 'Theo VN_DESC2 trên CTB';
@@ -300,23 +344,24 @@ function paymentTable() {
   const rows = paymentRows(), size = 50;
   ui.page = Math.min(Math.max(1, ui.page), Math.max(1, Math.ceil(rows.length / size)));
   const part = rows.slice((ui.page - 1) * size, ui.page * size), all = ui.view.result.payments;
-  const prior = ui.sheet === paymentTabs[4];
+  const prior = ui.sheet === priorTab, now = ui.sheet === nowTab;
   const body = prior ? part.map(row => '<tr><td>' + esc(row.center) + '</td><td>' + esc(row.ref) + '</td><td>' + dateText(row.date) + '</td><td class="money">' + money(row.amount) + '</td><td>' + esc(row.method) + '</td><td>' + esc(row.token) + '</td><td class="wide">' + esc(row.description) + '</td></tr>')
     : part.map(row => '<tr class="tone-' + (row.tone || 'none') + '"><td>' + esc(row.center) + '</td><td>' + (row.date ? dateText(row.date) : '') + '</td><td>' + invoiceText(row.invoice) + '</td><td class="wide">' + esc(row.student) + '<small>' + esc([row.koc, row.method, row.bank === 'None' ? '' : row.bank].filter(Boolean).join(' · ')) +
-      '</small></td><td class="money">' + (row.amount === undefined ? '' : money(row.amount)) + '</td><td>' + esc(row.ref) + '<small>' + (row.refDate ? dateText(row.refDate) : '') + '</small></td><td class="money">' + (row.base === undefined ? '' : money(row.base)) + '</td><td class="wide">' + toneOf(row) +
+      '</small></td><td class="money">' + (row.amount === undefined ? '' : money(row.amount)) + '</td>' + (now ? '<td>' + esc(row.sheet) + '</td>'
+        : '<td>' + esc(row.ref) + '<small>' + (row.refDate ? dateText(row.refDate) : '') + '</small></td><td class="money">' + (row.base === undefined ? '' : money(row.base)) + '</td>') + '<td class="wide">' + toneOf(row) +
       '<small>' + esc(stateText(row)) + (row.choices && !row.ref ? ' · ' + row.choices + ' BR cùng tiền' : '') + '</small></td><td><button type="button" class="button ghost small" data-action="row" data-index="' + all.indexOf(row) + '">' + choiceText(row) + '</button></td></tr>');
-  return (rows.length ? table(prior ? ['Center', 'BR', 'Ngày BR', 'Tiền GL', 'Sheet', 'VN_DESC2', 'Diễn giải'] : ['Center', 'Ngày HĐ', 'Số HĐ', 'Học viên', 'Tiền Hub', 'BR', 'Tiền GL', 'Trạng thái', ''], body, {className: 'payment-table', label: ui.sheet}) : '<div class="empty"><strong>Không có dòng phù hợp</strong>Đổi bộ lọc để xem dòng khác.</div>') +
+  return (rows.length ? table(prior ? ['Center', 'BR', 'Ngày BR', 'Tiền GL', 'Sheet', 'VN_DESC2', 'Diễn giải'] : ['Center', 'Ngày HĐ', 'Số HĐ', 'Học viên', 'Tiền Hub', ...(now ? ['Tab'] : ['BR', 'Tiền GL']), 'Trạng thái', ''], body, {className: 'payment-table', label: ui.sheet}) : '<div class="empty"><strong>Không có dòng phù hợp</strong>Đổi bộ lọc để xem dòng khác.</div>') +
     pager(rows.length, ui.page, size, 'page');
 }
 
 function renderReceipts() {
   const {result, decisions} = ui.view;
   if (!result) return heading('Ghép BR') + emptyResult();
-  const count = name => name === paymentTabs[4] ? result.prior.length : result.payments.filter(row => row.sheet === name).length;
+  const count = name => name === priorTab ? result.prior.length : result.payments.filter(row => name === nowTab ? row.now : row.sheet === name).length;
   return heading('Ghép BR', 'Mở một dòng để chọn BR, bỏ ghép hoặc đổi khoản 113. Cùng số hóa đơn thì ghép được cả khi khác phương thức hoặc lệch tối đa 1.000 đ.') + (result.ready ? '' : notes(['Nạp RUN112 và CTB để ghép tiền về.'])) +
     '<section class="panel">' + '<div class="tab-row">' + segments(paymentTabs.map(name => [name, name + ' · ' + number.format(count(name))]), ui.sheet, 'sheet') + '</div><div class="check-tools">' +
     '<label>Center<select data-input="center"><option value="">Tất cả</option>' + result.centers.map(({code}) => '<option' + (code === ui.center ? ' selected' : '') + '>' + esc(code) + '</option>').join('') + '</select></label>' +
-    (ui.sheet === paymentTabs[4] ? '' : '<label>Trạng thái<select data-input="filter">' + Object.entries(paymentFilters).map(([key, [label]]) => '<option value="' + key + '"' + (key === ui.filter ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>') +
+    ([nowTab, priorTab].includes(ui.sheet) ? '' : '<label>Trạng thái<select data-input="filter">' + Object.entries(paymentFilters).map(([key, [label]]) => '<option value="' + key + '"' + (key === ui.filter ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>') +
     '<input type="search" data-input="query" value="' + esc(ui.query) + '" placeholder="Số HĐ, học viên, BR, số tiền" aria-label="Tìm dòng">' +
     '<label title="Hóa đơn chưa có BR trong những ngày này được giữ lại để kiểm tra, chưa đưa vào 113">Nghi xuất bù đến ngày<input type="number" data-input="early" min="0" max="15" value="' + decisions.earlyDays + '"></label></div><div id="payment-list">' + paymentTable() + '</div></section>';
 }
@@ -345,7 +390,7 @@ async function rowDetail(index) {
     acts.push(row.now ? button('Bỏ khỏi 113, cần kiểm tra', 'mark', {data: {id: row.id, value: 'false'}}) : button('Đưa vào 113 tháng này', 'mark', {data: {id: row.id, value: 'true'}}));
     if (row.marked) acts.push(button('Theo web tự tính', 'mark', {tone: 'ghost', data: {id: row.id, value: ''}}));
   }
-  if (!row.id && row.br && row.from) acts.push(row.sheet === paymentTabs[3] ? button('Trả về ' + row.from, 'move', {data: {br: row.br, away: ''}}) : button('Chuyển sang BR chờ phân loại', 'move', {data: {br: row.br, away: '1'}}));
+  if (!row.id && row.br && row.from) acts.push(row.sheet === pendingTab ? button('Trả về ' + row.from, 'move', {data: {br: row.br, away: ''}}) : button('Chuyển sang BR chờ phân loại', 'move', {data: {br: row.br, away: '1'}}));
   openDrawer(row.center + ' · ' + (invoiceText(row.invoice) || row.ref), '<div class="detail-title">' + toneOf(row) + '<p>' + esc(stateText(row)) + '</p></div>' + invoice + receipt + acrossCard(row) + '<div id="choices"></div>' + (acts.length ? '<div class="button-row">' + acts.join('') + '</div>' : ''));
   if (!row.id || (row.ref && row.state !== 'Khớp thủ công') || !ui.view.result.ready) return;
   try {
@@ -392,7 +437,7 @@ const renderCenters = () => heading('Center', 'Web tự điền từ RT01, hóa 
   segments([['present', 'Có trong kỳ'], ['missing', 'Thiếu thông tin'], ['all', 'Tất cả']], ui.centerFilter, 'center-filter') + '<input type="search" data-input="center-query" value="' + esc(ui.centerQuery) + '" placeholder="Tìm center" aria-label="Tìm center"></div><div id="center-list">' + centerTable() + '</div></section>';
 
 /* Drawing and events */
-const pages = {load: renderLoad, result: renderResult, receipts: renderReceipts, journal: renderJournal, centers: renderCenters};
+const pages = {load: renderLoad, data: renderData, result: renderResult, receipts: renderReceipts, journal: renderJournal, centers: renderCenters};
 function render() {
   const {view} = ui;
   if (!view) return;
@@ -402,6 +447,7 @@ function render() {
   for (const link of document.querySelectorAll('.navigation a')) link.hash.slice(1) === page ? link.setAttribute('aria-current', 'page') : link.removeAttribute('aria-current');
   const scroll = content.querySelector('.table-scroll')?.scrollTop ?? 0;
   content.innerHTML = pages[page]();
+  if (page === 'data') showRaw();
   if (content.dataset.page === page) {
     const list = content.querySelector('.table-scroll');
     if (list) list.scrollTop = scroll;
@@ -484,6 +530,8 @@ const handlers = {
   download,
   sheet({value}) { Object.assign(ui, {sheet: value, page: 1}); render(); },
   page({value}) { ui.page = Number(value); $('#payment-list').innerHTML = paymentTable(); },
+  'raw-slot'({value}) { Object.assign(ui.raw, {slot: value, query: '', page: 1}); render(); },
+  'raw-page'({value}) { ui.raw.page = Number(value); showRaw(); },
   'journal-page'({value}) { ui.journalPage = Number(value); render(); },
   'center-filter'({value}) { ui.centerFilter = value; render(); },
   row: ({index}) => rowDetail(Number(index)),
@@ -513,6 +561,7 @@ document.addEventListener('click', event => {
 document.addEventListener('input', ({target}) => {
   const kind = target.dataset.input;
   if (kind === 'query') { Object.assign(ui, {query: target.value.trim(), page: 1}); $('#payment-list').innerHTML = paymentTable(); }
+  if (kind === 'raw-query') { Object.assign(ui.raw, {query: target.value.trim(), page: 1}); showRaw(); }
   if (kind === 'center-query') { ui.centerQuery = target.value.trim(); $('#center-list').innerHTML = centerTable(); }
   if (kind === 'picker') for (const label of content.querySelectorAll('.center-options label')) label.hidden = !words(label.dataset.code).includes(words(target.value));
 });
@@ -531,6 +580,7 @@ document.addEventListener('change', async ({target}) => {
     if (/^20\d\d-\d\d$/.test(target.value)) {
       hub.errors = {};
       Object.assign(ui, {center: '', query: '', page: 1, journalPage: 1});
+      Object.assign(ui.raw, {query: '', page: 1});
       await change('open', {period: target.value}, 'Đang mở kỳ');
     } else target.value = ui.view.period;
   } else if (kind === 'region') {

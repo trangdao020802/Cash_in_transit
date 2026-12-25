@@ -1,7 +1,7 @@
 import {dateText, invoiceBelongs, parseAmount, periodInfo, upper} from './domain.mjs';
 import {pendingSheet, rowNote, sheets} from './reconcile.mjs';
 import {centerTotals, checkLines, checkSummary, journal, paymentSheets, totalPub} from './reports.mjs';
-import {hdColumns, pmlColumns, retailColumns} from './sources.mjs';
+import {hdColumns, pmlAmounts, pmlColumns, retailColumns} from './sources.mjs';
 import {bundle, columnName, workbook} from './xlsx-export.mjs';
 
 const tones = {yellow: 'FFFF00', green: '92D050', orange: 'FFC000'};
@@ -59,16 +59,15 @@ function totalPubSheet(reports) {
   return {name: 'TOTAL_PUB', widths: [44, 18, 30, 18, 22, 28, 20, 18], freeze: [1, 0], rows};
 }
 
-const amountColumns = new Set([25, 28, 29, 30, 31, 38, 39, 48]);
 function pmlSheet(center, rows, info) {
   const filters = [['Region', center.region], ['Centers', center.code], ['Invoice date', dateText(info.start) + ' - ' + dateText(info.end - 1)],
-    ['Group KOC', 'All Group KOC'], ['Invoice status', 'All Status'], ['Contract type', 'All type'], ['Full status', 'All status'],
+    ['Group KOC', 'All Group KOC'], ['Invoice status', 'Paid'], ['Contract type', 'All type'], ['Full status', 'All status'],
     ['Is new student', 'False'], ['Virtual account', ''], ['Method type', 'All method type']];
   const cash = rows.reduce((sum, row) => sum + (upper(row.method) === 'CASH' ? row.amount : 0), 0);
   const cells = row => pmlColumns.map((_, index) => {
     const value = row.raw[index];
     if (index === 14) return date(value, 'time');
-    if (!amountColumns.has(index) || value === '' || value == null) return value ?? '';
+    if (!pmlAmounts.has(index) || value === '' || value == null) return value ?? '';
     const parsed = parseAmount(value);
     return parsed === null ? value : money(parsed);
   });

@@ -8,7 +8,7 @@ import {readSheets} from '../dist/workbook.mjs';
 import {available, hurry, openBrowser, site} from './browser.mjs';
 import {centerIds as ids, regions} from '../dist/centers.mjs';
 import {day} from './fixtures.mjs';
-import {mockWeb} from './mock-web.mjs';
+import {contractOf, contractUrl, mockWeb} from './mock-web.mjs';
 
 const skip = available ? false : 'Máy này không có Playwright.';
 const home = 'https://hub24.apollo.vn:7777/home';
@@ -84,6 +84,8 @@ test('Payment List mở đúng địa chỉ theo center đã chọn, đọc tổ
   assert.deepEqual([...new Set(source.rows.map(row => row.center))].sort(), hub.centers);
   assert.deepEqual(few.notes, []);
   assert.deepEqual(visits(), [visit(1, hub.centers, 50)]);
+  assert.deepEqual(few.links, Object.fromEntries(expected.map(row => [contractOf(row), 'https://hub24.apollo.vn:7777' + contractUrl(row)])));
+  assert.equal(source.rows[0].raw[4], contractOf(expected[0]));
 
   const centers = [...hub.centers, 'TH01.TPU', 'HN2.TH'], sorted = regions.north.centers.filter(code => centers.includes(code));
   const many = await quietly(page, {...hub, source: 'pml', centers});
@@ -93,6 +95,25 @@ test('Payment List mở đúng địa chỉ theo center đã chọn, đọc tổ
   assert.deepEqual(visits(), [visit(1, sorted, 50), visit(1, sorted, web.data.payments.length)]);
   assert.deepEqual(many.notes, ['Center không có dòng nào trong kỳ: HN2.TH.']);
   await page.close();
+});
+
+test('Payment List chỉ giữ hóa đơn Paid, và báo mã hợp đồng không có link', {skip, timeout: 60000}, async () => {
+  const [first, second] = wantedPayments();
+  web.payment = 'address';
+  Object.assign(first, {status: 'Adjusted'});
+  Object.assign(second, {status: 'Cancelled', path: '/hop-dong/7?ma=x'});
+  try {
+    const page = await openSite(), result = await quietly(page, {...hub, source: 'pml'});
+    assert.equal(result.type, 'done', result.message);
+    const source = read('pml', result);
+    assert.equal(total(source.rows), total(wantedPayments()) - first.amount - second.amount);
+    assert.deepEqual(source.notes, ['Chỉ lấy hóa đơn Paid, đã bỏ 1 dòng Adjusted, 1 dòng Cancelled.']);
+    assert.deepEqual(result.notes, ['Chưa gắn được link cho 1 mã hợp đồng. Địa chỉ trên Hub có dạng /hop-dong/#?ma.']);
+    assert.ok(!(contractOf(second) in result.links));
+    await page.close();
+  } finally {
+    for (const row of [first, second]) { delete row.status; delete row.path; }
+  }
 });
 
 test('Payment List của South dùng vùng 2, Nationwide gộp cả hai vùng', {skip, timeout: 60000}, async () => {

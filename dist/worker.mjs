@@ -4,6 +4,7 @@ import {clean, monthLabel, periodInfo, upper, words} from './domain.mjs';
 import {centerBundle, journalWorkbook, periodWorkbook} from './export-files.mjs';
 import {voidStates} from './hub-protocol.mjs';
 import {centerTotals, carryList, checkSummary, defaultVoucher, journal, settleCarried, totalPub} from './reports.mjs';
+import {rawTable} from './raw-data.mjs';
 import {emptyDecisions, missingFields, receiptChoices, reconcile} from './reconcile.mjs';
 import {mergeInvoices, readDirectory, readSource, sourceLabel} from './sources.mjs';
 import {readSheets} from './workbook.mjs';
@@ -153,9 +154,11 @@ function keepChosen(source, meta) {
   return {...source, rows};
 }
 
-function put(slot, sheets, details) {
+function put(slot, sheets, details, links = {}) {
   const meta = {name: '', origin: 'file', notes: [], ...details, at: Date.now()};
-  const source = keepChosen(readSource(slots[slot], sheets, space.period, meta.name), meta);
+  const {notes, ...found} = readSource(slots[slot], sheets, space.period, meta.name);
+  meta.notes = [...meta.notes, ...notes];
+  const source = keepChosen(found, meta);
   if (slots[slot] === 'hd') {
     const other = space.slots[slot === 'hd1' ? 'hd2' : 'hd1'];
     if (meta.origin === 'web' && other?.meta.accounts?.some(account => meta.accounts?.includes(account))) {
@@ -165,7 +168,7 @@ function put(slot, sheets, details) {
   }
   meta.count = source.rows.length;
   meta.total = source.rows.reduce((sum, row) => sum + (row.amount ?? row.total ?? 0), 0);
-  space.slots[slot] = {source, meta};
+  space.slots[slot] = {source, meta, links};
 }
 
 function mergeDirectory(entries) {
@@ -224,8 +227,8 @@ const actions = {
     await save({settings});
     return {quiet: true};
   },
-  async source({slot, file, sheets, meta = {}}, progress) {
-    put(slot, sheets ?? await readSheets(file, progress), {name: file?.name ?? meta.name ?? '', ...meta});
+  async source({slot, file, sheets, meta = {}, links}, progress) {
+    put(slot, sheets ?? await readSheets(file, progress), {name: file?.name ?? meta.name ?? '', ...meta}, links);
     await saveSpace();
   },
   async remove({slot}) {
@@ -282,6 +285,11 @@ const actions = {
 
 const readers = {
   choices: ({id}) => receiptChoices(result, id),
+  raw({slot, query, page}) {
+    const loaded = space.slots[slot];
+    if (!loaded) throw Error('Nguồn này chưa được nạp.');
+    return rawTable(loaded.source, {query, page}, loaded.links);
+  },
   async download({what, codes}, progress) {
     if (!result) throw Error('Nạp Payment List trước khi tải file.');
     const tag = space.period.slice(5) + '.' + space.period.slice(2, 4);

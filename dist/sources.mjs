@@ -10,15 +10,19 @@ export const pmlColumns = Object.freeze(['No.', 'Center name', 'Center code', 'P
   'Final payment invoice amount', 'Total hour of contract', 'Method', 'Bank for Installment', 'Installment Month', 'Card Type Bank',
   'Card Type', 'Card Fee', 'Installment Fee', 'Giftcode No', 'Voucher Description', 'Discount apply', 'Note', 'Invoice cancel reason',
   'Package before discount', 'Package after discount', 'Gift month', 'Package total', 'Seller email', 'Virtual Account']);
+export const pmlAmounts = new Set([25, 28, 29, 30, 31, 38, 39, 48]);
 export const retailColumns = Object.freeze(['Center code', 'Center name', 'Student code', 'Student name', 'Order code', 'E-invoice',
   'Payment date', 'Status', 'Created by', 'Product code', 'Product name', 'Quantity', 'Price', 'Amount', 'Payment method']);
 export const hdColumns = Object.freeze(['STT', 'Mẫu số', 'Ký hiệu', 'Số hóa đơn', 'Trạng thái HĐ', 'Ngày hóa đơn', 'Ngày phát hành',
   'Trạng thái gửi cơ quan thuế', 'Mã cơ quan thuế', 'Tên công ty', 'Tên khách hàng (Tên đơn vị)', 'Tên người mua hàng',
   'Mã số thuế khách hàng', 'Tổng tiền trước thuế', 'Tổng tiền thuế', 'Tổng tiền hóa đơn']);
 
-// Each entry is [zero-based column, accepted headers, optional].
+// Each entry is [zero-based column, accepted headers, optional]. `also` holds what the Hub's own
+// page calls a column that its exported file names otherwise.
 const layouts = {
-  pml: {label: 'Payment List', columns: pmlColumns, scan: 300, fields: [
+  pml: {label: 'Payment List', columns: pmlColumns, scan: 300, also: {
+    4: ['contract code'], 6: ['contract type'], 7: ['business type', 'contract bussiness type'], 8: ['invoice status', 'e invoice status']
+  }, fields: [
     [2, 'center code'], [5, 'payment type'], [14, 'invoice date'], [15, 'vat invoice no|vat invoice number'], [18, 'student name'],
     [24, 'koc'], [31, 'final payment invoice amount|final payment amount invoice'], [33, 'method|payment method'], [36, 'card type bank']
   ]},
@@ -58,7 +62,8 @@ function matchHeader(layout, cells) {
   if (!missing.length) {
     const used = new Set(map);
     layout.columns.forEach((name, column) => {
-      if (map[column] < 0) map[column] = heads.findIndex((head, index) => head === words(name) && !used.has(index));
+      const accepted = [words(name), ...layout.also?.[column] ?? []];
+      if (map[column] < 0) map[column] = heads.findIndex((head, index) => accepted.includes(head) && !used.has(index));
     });
   }
   return {map, missing, score};
@@ -166,9 +171,25 @@ function noReceipts(inPeriod, refused, info) {
 // The invoice tool's names for the states the tax portal reports.
 const toolStates = {'hoa don moi': 'Hóa đơn gốc', 'da bi thay the': 'Bị thay thế', 'da bi dieu chinh': 'Bị điều chỉnh', 'da bi huy': 'Đã hủy'};
 
+// The Hub's "E-invoice Status" filter set to Paid, applied to the column of the same name.
+function onlyPaid(lines, notes) {
+  if (!lines.some(({cells}) => clean(cells[8]))) {
+    if (lines.length) notes.push('Payment List không có cột Invoice status nên web không lọc được hóa đơn Paid.');
+    return lines;
+  }
+  const left = new Map();
+  const paid = lines.filter(({cells}) => {
+    const status = clean(cells[8]) || '(trống)', keep = words(status) === 'paid';
+    if (!keep) left.set(status, (left.get(status) ?? 0) + 1);
+    return keep;
+  });
+  if (left.size) notes.push('Chỉ lấy hóa đơn Paid, đã bỏ ' + [...left].map(([status, count]) => count + ' dòng ' + status).join(', ') + '.');
+  return paid;
+}
+
 const builders = {
-  pml(lines, info, issues) {
-    const used = lines.filter(({cells}) => clean(cells[2]) && (clean(cells[14]) || clean(cells[31])));
+  pml(lines, info, issues, map, meta) {
+    const used = onlyPaid(lines.filter(({cells}) => clean(cells[2]) && (clean(cells[14]) || clean(cells[31]))), meta.notes);
     const order = monthFirst(used.map(line => line.cells[14]), info, false);
     return used.map(({no, cells}) => {
       const date = parseDate(cells[14], order);
@@ -261,10 +282,10 @@ export function readSource(kind, sheets, period, name) {
   }
   const lines = sheet.rows.slice(index + 1).map(({no, cells}) => ({no, cells: map.map(column => column < 0 ? '' : cells[column] ?? '')}));
   const issues = new Issues(layout.label, sheet.name);
-  const meta = {};
+  const meta = {notes: []};
   const rows = builders[kind](lines, info, issues, map, meta);
   issues.stop();
-  if (kind === 'pml' && !rows.length) throw Error('Payment List không có dòng nào của kỳ ' + info.label + '.');
+  if (kind === 'pml' && !rows.length) throw Error('Payment List không có ' + (meta.notes.length ? 'hóa đơn Paid' : 'dòng') + ' nào của kỳ ' + info.label + '.');
   if (kind === 'gl' && !meta.inPeriod) throw Error('RUN112 không có dòng nào của kỳ ' + info.label + '.');
   if (kind === 'ctb' && !rows.length) throw Error('CTB không có dòng BR nào.');
   return {kind, name, sheet: sheet.name, period, rows, ...meta};

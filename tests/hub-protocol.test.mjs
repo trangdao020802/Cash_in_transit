@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {centerIds, regions} from '../dist/centers.mjs';
-import {hubJob, hubScopes, paymentUrl, retailUrl, sunRanges, taxRow, taxScope} from '../dist/hub-protocol.mjs';
+import {contractLinks, hubJob, hubScopes, paymentUrl, retailUrl, sunRanges, taxRow, taxScope} from '../dist/hub-protocol.mjs';
 import {serialOf} from '../dist/domain.mjs';
 import {day} from './fixtures.mjs';
 
@@ -37,4 +37,18 @@ test('hóa đơn cổng thuế đổi sang giờ Việt Nam và cột của shee
   const row = taxRow(invoice, 0);
   assert.deepEqual([row[2], row[3], row[4], row[5], row[6], row[9], row[11], row[15]], ['C26TVL', '12', 'Bị điều chỉnh', day(31), day(31) + 0.5, 'Công ty A', 'An', -500]);
   assert.throws(() => taxRow({...invoice, tgtttbso: null}, 0), /C26TVL số 12 thiếu ngày lập hoặc tổng tiền/);
+});
+
+test('link hợp đồng lấy đúng địa chỉ Hub đã gắn, không tự suy ra', () => {
+  const hub = 'https://hub24.apollo.vn:7777';
+  const links = list => contractLinks(list).links;
+  assert.deepEqual(links([['NVL2610-CT-0001', hub + '/contract/detail/51'], ['NVL2610-DEP-0002', hub + '/deposit/view?id=62'], ['NVL2610-CT-0001', hub + '/contract/detail/51']]),
+    {'NVL2610-CT-0001': hub + '/contract/detail/51', 'NVL2610-DEP-0002': hub + '/deposit/view?id=62'});
+  for (const url of ['javascript:alert(1)', 'https://example.com/contract/detail/51', 'https://hub24.apollo.vn:10000/contract/detail/51', hub + '/deposit/detail/51', hub + '/contract/detail/51?token=x',
+    hub + '/contract/detail/51#x', 'https://a:b@hub24.apollo.vn:7777/contract/detail/51', hub + '/contract/list', '']) assert.deepEqual(links([['NVL2610-CT-0001', url]]), {}, url);
+  assert.deepEqual(links([['Xem', hub + '/contract/detail/51']]), {});
+  // One code with two IDs, or two codes with one ID, leaves the codes without a link.
+  assert.deepEqual(links([['NVL2610-CT-0001', hub + '/contract/detail/51'], ['NVL2610-CT-0001', hub + '/contract/detail/52'], ['NVL2610-CT-0003', hub + '/contract/detail/53']]), {'NVL2610-CT-0003': hub + '/contract/detail/53'});
+  assert.deepEqual(links([['NVL2610-CT-0001', hub + '/contract/detail/51'], ['NVL2610-CT-0002', hub + '/contract/detail/51']]), {});
+  assert.equal(contractLinks([['NVL2610-CT-0001', hub + '/hop-dong/51?ma=abc']]).odd, '/hop-dong/#?ma');
 });

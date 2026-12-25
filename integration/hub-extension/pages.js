@@ -152,6 +152,9 @@ export function readTable(spec) {
     rows.push(values);
   }
 
+  // The Hub links every contract and deposit code to its page.
+  const links = spec.rows && spec.links ? [...holder.querySelectorAll('a[href]')].map(link => [text(link), link.href]).filter(([code]) => /^[A-Z0-9]+-(?:CT|DEP)-\d+$/i.test(code)) : undefined;
+
   const number = value => Number(value.replace(/[.,\s]/g, ''));
   const counts = [];
   for (const element of document.querySelectorAll('[data-total-records], [data-record-count], div, span, p, li, label, strong, b, small')) {
@@ -205,7 +208,7 @@ export function readTable(spec) {
   }
   return {
     headers, count: rows.length, busy, watched, empty: empty || count?.total === 0, start: count?.start, end: count?.end, total: count?.total ?? null, more: Boolean(next), address: location.href,
-    mark: JSON.stringify([rows.length, rows[0], rows.at(-1), count?.start, count?.total]), body: JSON.stringify([rows.length, rows.slice(0, 30)]), rows: spec.rows ? rows : undefined
+    mark: JSON.stringify([rows.length, rows[0], rows.at(-1), count?.start, count?.total]), body: JSON.stringify([rows.length, rows.slice(0, 30)]), rows: spec.rows ? rows : undefined, links
   };
 }
 

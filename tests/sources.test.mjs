@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {builtDirectory} from '../dist/center-directory.mjs';
 import {regions} from '../dist/centers.mjs';
-import {mergeInvoices, readDirectory} from '../dist/sources.mjs';
+import {mergeInvoices, pmlColumns, readDirectory} from '../dist/sources.mjs';
 import {readSheets} from '../dist/workbook.mjs';
 import {workbook} from '../dist/xlsx-export.mjs';
 import {day, hdRow, hdSheets, glRow, glSheets, pmlRow, pmlSheets, read, retailRow, retailSheets, ctbRow, ctbSheets} from './fixtures.mjs';
@@ -12,6 +12,26 @@ test('Payment List tìm đúng dòng tiêu đề và đọc số tiền dạng c
   assert.equal(source.rows.length, 1);
   assert.deepEqual([source.rows[0].no, source.rows[0].invoice, source.rows[0].amount], [5, 12, 7200000]);
   assert.equal(Math.floor(source.rows[0].date), day(5));
+});
+
+test('Payment List chỉ giữ hóa đơn Paid và ghi số dòng đã bỏ', () => {
+  const row = (invoice, status) => pmlRow('HN5.NVL', '05/10/2026', invoice, 1000000, 'Cash', '', {'Status E-invoice': status, 'Contract No': 'NVL2610-CT-000' + invoice});
+  const source = read('pml', pmlSheets([row(1, 'Paid'), row(2, 'Adjusted'), row(3, 'Cancelled'), row(4, 'Adjusted'), row(5, 'paid ')]));
+  assert.deepEqual(source.rows.map(item => item.invoice), [1, 5]);
+  assert.deepEqual(source.notes, ['Chỉ lấy hóa đơn Paid, đã bỏ 2 dòng Adjusted, 1 dòng Cancelled.']);
+  assert.deepEqual(read('pml', pmlSheets([row(1, 'Paid')])).notes, []);
+  assert.throws(() => read('pml', pmlSheets([row(2, 'Adjusted')])), /không có hóa đơn Paid nào của kỳ 10\/2026/);
+  // A file without the column still loads, and says that nothing was sifted.
+  const bare = read('pml', pmlSheets([row(1, ''), row(2, '')]));
+  assert.equal(bare.rows.length, 2);
+  assert.match(bare.notes[0], /không có cột Invoice status/);
+});
+
+test('Payment List đọc được tên cột trên trang Hub, khác tên cột trong file xuất', () => {
+  const online = {'Contract No': 'Contract code', 'Contract type name': 'Contract type', 'Contract business type': 'Business type', 'Status E-invoice': 'Invoice status'};
+  const row = pmlRow('HN5.NVL', '05/10/2026', 1, 1000000, 'Cash', '', {'Contract No': 'NVL2610-CT-0001', 'Contract type name': 'Renew', 'Contract business type': 'Upsell'});
+  const source = read('pml', [{name: 'PML', rows: [pmlColumns.map(name => online[name] ?? name), row].map((cells, index) => ({no: index + 1, cells}))}]);
+  assert.deepEqual([4, 6, 7, 8].map(index => source.rows[0].raw[index]), ['NVL2610-CT-0001', 'Renew', 'Upsell', 'Paid']);
 });
 
 test('nguồn sai kỳ hoặc sai số tiền dừng và chỉ rõ dòng', () => {

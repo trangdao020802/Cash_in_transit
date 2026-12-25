@@ -4,7 +4,7 @@ import {readSheets} from '../dist/workbook.mjs';
 import {workbook} from '../dist/xlsx-export.mjs';
 import {available, hurry, openBrowser, site} from './browser.mjs';
 import {day, glTable} from './fixtures.mjs';
-import {branches, mockWeb} from './mock-web.mjs';
+import {branches, contractOf, contractUrl, mockWeb} from './mock-web.mjs';
 
 const skip = available ? false : 'Máy này không có Playwright.';
 let web, context, page;
@@ -101,6 +101,39 @@ test('chọn kỳ, vùng, center rồi lấy đủ nguồn và lập bút toán'
   await (await chooser).setFiles({name: 'RUN112.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from(gl)});
   await page.waitForFunction(() => document.querySelector('[data-slot="gl"] .pill').textContent === 'Đã nạp');
   assert.equal(await state('gl'), 'Đã nạp');
+
+  // The menu order is the order of the work, and the source tables come right after loading.
+  assert.deepEqual(await page.locator('.navigation a').allInnerTexts(), ['Nạp dữ liệu', 'Dữ liệu gốc', 'Kết quả', 'Ghép BR', 'Bút toán 113', 'Center']);
+  await go('data');
+  await page.waitForSelector('.raw-table');
+  const {payments, sales, bank} = web.data, tabs = await page.locator('.tab-row .segment').allInnerTexts();
+  assert.deepEqual(tabs.slice(0, 2).concat(tabs.at(-1)), ['Payment List · ' + payments.length, 'RT01 · ' + sales.length, 'RUN112 · ' + bank.length]);
+  assert.equal(tabs.length, 6);
+  const sample = payments.at(-1);
+  await page.fill('[data-input="raw-query"]', contractOf(sample));
+  await page.waitForFunction(() => document.querySelectorAll('.raw-table tbody tr').length === 1);
+  const link = page.locator('.raw-table a');
+  assert.deepEqual([await link.innerText(), await link.getAttribute('href'), await link.getAttribute('target')], [contractOf(sample), 'https://hub24.apollo.vn:7777' + contractUrl(sample), '_blank']);
+  assert.ok((await page.locator('.raw-table thead').innerText()).includes('Contract code'));
+  await page.click('.tab-row [data-value="gl"]');
+  await page.waitForFunction(() => document.querySelector('.raw-table thead')?.innerText.includes('Transaction Reference'));
+  assert.equal(await page.inputValue('[data-input="raw-query"]'), '');
+  await page.click('[data-action="raw-page"][aria-label="Trang sau"]');
+  await page.waitForFunction(count => document.querySelector('#raw-list .panel-footer').innerText.includes('51–' + Math.min(count, 100)), bank.length);
+
+  await go('receipts');
+  const waiting = web.data.invoices.filter(row => row.number % 5 === 0 && row.day > 3);
+  assert.deepEqual((await page.locator('.tab-row .segment').allInnerTexts()).slice(-2).map(text => text.split(' · ')[0]), ['113 tháng này', '113 tháng trước']);
+  await page.click('.tab-row [data-value="113 tháng này"]');
+  assert.equal(await page.locator('.tab-row [aria-pressed="true"]').innerText(), '113 tháng này · ' + waiting.length);
+  assert.equal(await page.locator('.payment-table tbody tr').count(), waiting.length);
+  assert.equal(await page.locator('[data-input="filter"]').count(), 0);
+  const listed = await page.locator('.payment-table tbody tr').evaluateAll(rows => rows.map(row => row.cells[5].innerText));
+  assert.ok(listed.every(name => ['Card', 'Trans', 'Cash'].includes(name)) && new Set(listed).size > 1);
+  await page.locator('.payment-table [data-action="row"]').first().click();
+  assert.equal(await page.locator('#detail [data-action="mark"][data-value="false"]').count(), 1);
+  await page.click('#detail [data-close]');
+  await page.click('.tab-row [data-value="Card"]');
 
   await go('result');
   const cells = await page.locator('.result-table tbody tr').evaluateAll(rows => rows.map(row => [row.cells[0].querySelector('button').textContent, row.cells[6].innerText]));
