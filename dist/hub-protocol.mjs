@@ -3,7 +3,7 @@ import {clean, periodInfo, serialOf, upper} from './domain.mjs';
 import {hdColumns} from './sources.mjs';
 
 export const hubChannel = 'zhn-hub/v2';
-export const hubVersion = '2.4.0';
+export const hubVersion = '2.5.0';
 export const hubMatch = 'https://hub24.apollo.vn/*';
 export const hubOrigin = 'https://hub24.apollo.vn:7777';
 export const retailOrigin = 'https://hub24.apollo.vn:3333';
@@ -51,40 +51,57 @@ export function paymentUrl(job, {regionId, ids}, size) {
   return hubOrigin + paymentPath + '?' + new URLSearchParams({fromDate: job.from, toDate: job.to, region: regionId, centers: ids.join('_'), ps: size});
 }
 
-const documents = {CT: 'contract', DEP: 'deposit'};
-function documentUrl(kind, value) {
-  try {
-    const {href, origin, pathname, searchParams, username, password, hash} = new URL(value), ids = [...searchParams.values()];
-    const [, place, id] = /^\/(contract|deposit)\/[a-z]{1,40}(?:\/(\d{1,15}))?\/?$/i.exec(pathname) ?? [];
-    return origin === hubOrigin && !username && !password && !hash && place?.toLowerCase() === documents[kind] && (id || ids.length) && ids.every(item => /^\d{1,15}$/.test(item)) ? href : '';
-  } catch {
-    return '';
-  }
+const secret = /token|key|secret|session|auth|pass/i;
+function hubPage(value) {
+  if (!URL.canParse(value)) return null;
+  const url = new URL(value), {protocol, hostname, username, password, searchParams} = url;
+  return protocol === 'https:' && hostname === new URL(hubOrigin).hostname && !username && !password && ![...searchParams.keys()].some(name => secret.test(name)) ? url : null;
 }
 
-// Turns the [text, address] anchors of Payment List into {code: address}. The address, with its ID,
-// is always the one the Hub put on that code. A code with two IDs, or an ID with two codes, gets no
-// link. `odd` is the shape of an address that was not accepted, without its values.
-export function contractLinks(anchors) {
-  const links = new Map(), owners = new Map(), unclear = new Set();
-  let odd = '';
-  for (const [text, address] of anchors) {
-    const code = upper(text), kind = /^[A-Z0-9]+-(CT|DEP)-\d{4,20}$/.exec(code)?.[1];
-    if (!kind) continue;
-    const url = documentUrl(kind, address);
-    if (!url) {
-      const {pathname = '', searchParams} = URL.canParse(address) ? new URL(address) : {};
-      odd ||= pathname.replace(/\d+/g, '#') + (searchParams?.size ? '?' + [...searchParams.keys()].join('&') : '');
-      continue;
-    }
-    const other = owners.get(url);
-    if (other && other !== code) unclear.add(code).add(other);
-    if (links.has(code) && links.get(code) !== url) unclear.add(code);
-    links.set(code, url);
-    owners.set(url, code);
-  }
-  return {links: Object.fromEntries([...links].filter(([code]) => !unclear.has(code))), odd};
+// The page of a contract or a deposit, which always names its ID.
+function contractPage(value) {
+  const url = hubPage(value), [, id] = /^\/(?:contract|deposit)\/[a-z-]{1,40}(?:\/(\d{1,15}))?\/?$/i.exec(url?.pathname) ?? [];
+  const named = id ?? [...url?.searchParams ?? []].find(([name]) => /^(?:id|contractid|depositid)$/i.test(name))?.[1];
+  return url?.origin === hubOrigin && /^\d*[1-9]\d*$/.test(named) ? url.href : '';
 }
+
+// Any Hub page but the report itself can be the page of an order.
+function orderPage(value) {
+  const url = hubPage(value);
+  return url && url.pathname !== retailPath && (url.pathname !== '/' || /^#!?\/./.test(url.hash)) ? url.href : '';
+}
+
+// The path and the parameter names of an address, without its values.
+function shapeOf(value) {
+  if (!/^https?:/.test(value ?? '') || !URL.canParse(value)) return '';
+  const {pathname, searchParams, hash} = new URL(value);
+  return (pathname + (/^#!?\//.test(hash) ? hash.split('?')[0] : '')).replace(/\d+/g, '#') + (searchParams.size ? '?' + [...searchParams.keys()].join('&') : '');
+}
+
+// Turns the [code, address, other] cells of a report into {code: address}. The address is always the
+// one the Hub put on that code; a code met again keeps its first address. `bare` codes have no address,
+// `odd` ones an address that was not accepted, and `shape` shows what such an address looks like.
+function linksOf(cells, pattern, accept) {
+  const links = new Map(), lost = new Map();
+  let shape = '';
+  for (const [text, address, other] of cells) {
+    const code = upper(text);
+    if (!pattern.test(code) || links.has(code)) continue;
+    const url = accept(address);
+    if (url) {
+      links.set(code, url);
+      lost.delete(code);
+    } else {
+      const own = shapeOf(address);
+      lost.set(code, lost.get(code) || Boolean(own));
+      shape ||= own || shapeOf(other);
+    }
+  }
+  const odd = [...lost.values()].filter(Boolean).length;
+  return {links: Object.fromEntries(links), bare: lost.size - odd, odd, shape: lost.size ? shape : ''};
+}
+export const contractLinks = cells => linksOf(cells, /-(?:CT|DEP)-\d/, contractPage);
+export const orderLinks = cells => linksOf(cells, /^(?=.*\d)[A-Z0-9._/-]{6,60}$/, orderPage);
 
 // RT01 is another application, so the size and page are written under every usual name.
 export const retailSizes = Object.freeze(['ps', 'pageSize', 'size', 'limit']);

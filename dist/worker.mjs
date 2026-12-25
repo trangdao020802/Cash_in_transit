@@ -121,6 +121,12 @@ function warnings() {
   return list;
 }
 
+// The Payment List contract or the RT01 orders behind a row, each with its Hub address when the Hub gave one.
+function withPapers(row) {
+  const {pml, retail} = space.slots, codes = row.contract ? [row.contract] : row.orders ?? [], links = (row.contract ? pml : retail)?.links ?? {};
+  return codes.length ? {...row, papers: codes.map(code => [code, links[upper(code)] ?? ''])} : row;
+}
+
 function snapshot() {
   const view = {settings, stored, problem, directory, period: space.period, decisions: {earlyDays: space.decisions.earlyDays}, vouchers: space.vouchers,
     slots: Object.fromEntries(Object.entries(space.slots).map(([key, slot]) => [key, slot.meta])), carriedCount: carried.length};
@@ -131,7 +137,7 @@ function snapshot() {
   const checks = checkSummary(result);
   const {lines, skipped} = journal(result, space.vouchers);
   view.result = {
-    ready: result.ready, linked: result.linked, warnings: warnings(), payments: result.payments, prior: result.prior,
+    ready: result.ready, linked: result.linked, warnings: warnings(), payments: [...result.payments, ...result.orders].map(withPapers), prior: result.prior,
     centers: result.centers.map((center, index) => ({...center, missing: missingFields(center), totals: centerTotals(result.reports[index]), check: checks[index],
       pml: result.reports[index].pmlTotal, retail: result.reports[index].retailTotal, pub: totalPub(result.reports[index])})),
     journal: lines, skipped, businesses: [...new Set(result.centers.map(center => center.business).filter(Boolean))].sort(), voucher: defaultVoucher(space.period)

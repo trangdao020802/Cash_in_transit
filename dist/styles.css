@@ -204,6 +204,21 @@ dialog::backdrop { background: #34201cb0; }
 .detail-card { margin-bottom: 11px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 5px; }
 .detail-card h3 { margin-bottom: 9px; color: var(--wine-dark); font-size: 15px; }
 .detail-card p { color: var(--subtle); font-size: 13px; }
+.detail-grid + .table-scroll { margin-top: 12px; }
+.guide > p { color: var(--ink); }
+.guide ol { display: grid; gap: 9px; margin: 11px 0 0; padding-left: 20px; font-size: 13px; }
+.guide ol li::marker { color: var(--wine-dark); font-weight: 700; }
+.guide small { color: var(--muted); font-size: 12px; }
+.places { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin: 10px 0 0; padding: 0; list-style: none; }
+.places li { min-width: 0; padding: 7px 10px; border-left: 3px solid var(--line); background: var(--paper); font-size: 12px; overflow-wrap: anywhere; }
+.places li.yes { border-color: #3d7f60; }
+.places li.no { border-color: #b2334f; }
+.places b { display: block; }
+.places .yes b { color: #255c47; }
+.places .no b { color: #8e2740; }
+.copy-line { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.copy-line code { flex: 1; min-width: 0; padding: 6px 9px; background: var(--paper); border: 1px solid var(--line); border-radius: 4px; font: inherit; font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+.copy-line .button { flex: none; }
 .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin: 0; }
 .detail-grid div { min-width: 0; overflow-wrap: anywhere; }
 .detail-grid dt { margin-bottom: 3px; color: var(--muted); font-size: 11px; }
@@ -322,7 +337,7 @@ input[type="number"], input[type="text"] { min-height: 33px; padding: 5px 8px; c
 .button.small { height: 30px; padding-inline: 10px; }
 .raw-table { width: max-content; min-width: 100%; }
 .raw-table td { max-width: 320px; padding-block: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.raw-table a { color: var(--blue-ink); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.raw-table a, .detail-grid a { color: var(--blue-ink); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
 #raw-list .control-note { margin: 0; border-inline: 0; border-radius: 0; }
 .tool-note { color: var(--muted); font-size: 12px; }
 .center-table { min-width: 960px; }

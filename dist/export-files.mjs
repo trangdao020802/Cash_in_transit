@@ -1,6 +1,7 @@
 import {dateText, invoiceBelongs, parseAmount, periodInfo, upper} from './domain.mjs';
 import {pendingSheet, rowNote, sheets} from './reconcile.mjs';
 import {centerTotals, checkLines, checkSummary, journal, paymentSheets, totalPub} from './reports.mjs';
+import {counted} from './retail.mjs';
 import {hdColumns, pmlAmounts, pmlColumns, retailColumns} from './sources.mjs';
 import {bundle, columnName, workbook} from './xlsx-export.mjs';
 
@@ -120,7 +121,7 @@ function centerWorkbooks(result, sources, center, info) {
   const codes = new Set([center.code, center.alias].filter(Boolean).map(upper));
   const report = result.reports.find(item => item.code === center.code);
   const pml = sources.pml.rows.filter(row => codes.has(upper(row.center)));
-  const retail = (sources.retail?.rows ?? []).filter(row => codes.has(upper(row.center)));
+  const retail = (sources.retail?.rows ?? []).filter(row => codes.has(upper(row.center)) && counted(row));
   const hd = (sources.hd?.rows ?? []).filter(row => invoiceBelongs(row.series, row.company, center));
   const payments = name => paymentSheet(name, result.payments.filter(row => row.sheet === name && own(row)),
     result.prior.filter(row => row.method === name && own(row)), center.l07);

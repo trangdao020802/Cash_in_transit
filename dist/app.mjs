@@ -1,5 +1,6 @@
 import {regions} from './centers.mjs';
 import {dateText, invoiceText, periodInfo, upper, words} from './domain.mjs';
+import {guideOf, whereText} from './guide.mjs';
 import {gapText} from './reconcile.mjs';
 import {hubChannel, hubVersion, openPages} from './hub-protocol.mjs';
 
@@ -274,7 +275,7 @@ const rawCell = ({kind}, value, links) => {
   if (kind === 'date') return '<td>' + dateText(value) + '</td>';
   if (kind === 'money') return '<td class="money">' + (typeof value === 'number' ? number.format(value) : esc(value)) + '</td>';
   const text = esc(value);
-  if (kind === 'contract' && links[value]) return '<td><a href="' + esc(links[value]) + '" target="_blank" rel="noopener noreferrer">' + text + '</a></td>';
+  if (kind === 'link' && links[value]) return '<td><a href="' + esc(links[value]) + '" target="_blank" rel="noopener noreferrer">' + text + '</a></td>';
   return '<td' + (text.length > 40 ? ' title="' + text + '"' : '') + '>' + text + '</td>';
 };
 
@@ -285,7 +286,7 @@ async function showRaw() {
   try {
     const {value} = await ask('raw', {slot, query, page}), {columns, rows, links, bare, count, size} = value;
     if (turn === ui.raw.turn) ui.raw.page = value.page;
-    markup = (bare ? notes([number.format(bare) + ' mã hợp đồng chưa có link. Link chỉ có khi lấy Payment List từ web bằng tiện ích ' + hubVersion + '.']) : '') +
+    markup = (bare ? notes([number.format(bare) + (slot === 'retail' ? ' mã phiếu' : ' mã hợp đồng') + ' chưa có link. Lấy lại ' + sourceTabs[slot][0] + ' từ web bằng tiện ích ' + hubVersion + '; mã nào vẫn thiếu thì lý do ghi ở trang Nạp dữ liệu.']) : '') +
       (rows.length ? table(columns.map(column => esc(column.name)), rows.map(row => '<tr>' + row.map((item, index) => rawCell(columns[index], item, links)).join('') + '</tr>'), {className: 'raw-table', label: sourceTabs[slot][0]})
         : '<div class="empty"><strong>Không có dòng phù hợp</strong>' + (query ? 'Đổi nội dung tìm để xem dòng khác.' : '') + '</div>') + pager(count, value.page, size, 'raw-page');
   } catch (error) {
@@ -330,7 +331,7 @@ function centerDetail(code) {
 }
 
 /* Receipt matching page */
-const inScope = row => (!ui.center || row.center === ui.center) && (!ui.query || words([row.center, row.student, invoiceText(row.invoice), row.ref, row.koc, row.description, row.token].join(' ')).includes(words(ui.query)) ||
+const inScope = row => (!ui.center || row.center === ui.center) && (!ui.query || words([row.center, row.student, invoiceText(row.invoice), row.ref, row.koc, row.description, row.token, ...(row.papers ?? []).map(([code]) => code)].join(' ')).includes(words(ui.query)) ||
   (/^\d[\d.,]*$/.test(ui.query) && String(row.amount ?? row.base ?? '').startsWith(ui.query.replace(/[.,]/g, ''))));
 function paymentRows() {
   const {result} = ui.view;
@@ -338,9 +339,9 @@ function paymentRows() {
   if (ui.sheet === nowTab) return result.payments.filter(row => row.now && inScope(row));
   return result.payments.filter(row => row.sheet === ui.sheet && inScope(row) && paymentFilters[ui.filter][1](row));
 }
-const stateText = row => row.tone !== 'green' ? row.state : row.auto ? 'Cặp cùng tiền duy nhất' : row.state === 'Khớp thủ công' ? 'Bạn đã chọn' + (row.receiptSheet ? ' · BR ở tab ' + row.receiptSheet : '') + (row.gap ? ' · ' + gapText(row.gap) : '') : 'Theo VN_DESC2 trên CTB';
+const stateText = row => row.tone !== 'green' ? [row.state, row.tone === 'orange' ? whereText(row) : ''].filter(Boolean).join(' · ') : row.auto ? 'Cặp cùng tiền duy nhất' : row.state === 'Khớp thủ công' ? 'Bạn đã chọn' + (row.receiptSheet ? ' · BR ở tab ' + row.receiptSheet : '') + (row.gap ? ' · ' + gapText(row.gap) : '') : 'Theo VN_DESC2 trên CTB';
 const choiceText = row => !row.id && row.across ? 'Chọn hóa đơn' : !row.ref && (row.choices || row.across) ? 'Chọn BR' : 'Mở';
-const toneOf = row => row.tone === 'green' ? pill('green', row.auto ? 'Tự ghép' : row.state === 'Khớp thủ công' ? 'Ghép tay' : 'Khớp') : row.tone === 'yellow' ? pill('amber', '113') : row.tone === 'orange' ? pill('red', row.id || row.amount ? 'Cần kiểm tra' : 'BR chưa ghép') : pill('neutral', 'Chưa có GL');
+const toneOf = row => row.tone === 'green' ? pill('green', row.auto ? 'Tự ghép' : row.state === 'Khớp thủ công' ? 'Ghép tay' : 'Khớp') : row.tone === 'yellow' ? pill('amber', '113') : row.tone === 'orange' ? pill('red', row.id || row.amount || row.items ? 'Cần kiểm tra' : 'BR chưa ghép') : pill('neutral', 'Chưa có GL');
 
 function paymentTable() {
   const rows = paymentRows(), size = 50;
@@ -348,7 +349,7 @@ function paymentTable() {
   const part = rows.slice((ui.page - 1) * size, ui.page * size), all = ui.view.result.payments;
   const prior = ui.sheet === priorTab, now = ui.sheet === nowTab;
   const body = prior ? part.map(row => '<tr><td>' + esc(row.center) + '</td><td>' + esc(row.ref) + '</td><td>' + dateText(row.date) + '</td><td class="money">' + money(row.amount) + '</td><td>' + esc(row.method) + '</td><td>' + esc(row.token) + '</td><td class="wide">' + esc(row.description) + '</td></tr>')
-    : part.map(row => '<tr class="tone-' + (row.tone || 'none') + '"><td>' + esc(row.center) + '</td><td>' + (row.date ? dateText(row.date) : '') + '</td><td>' + invoiceText(row.invoice) + '</td><td class="wide">' + esc(row.student) + '<small>' + esc([row.koc, row.method, row.bank === 'None' ? '' : row.bank].filter(Boolean).join(' · ')) +
+    : part.map(row => '<tr class="tone-' + (row.tone || 'none') + '"><td>' + esc(row.center) + '</td><td>' + (row.date ? dateText(row.date) : '') + '</td><td>' + invoiceText(row.invoice) + '</td><td class="wide">' + esc(row.student) + '<small>' + esc([row.order, row.koc, row.method, row.bank === 'None' ? '' : row.bank].filter(Boolean).join(' · ')) +
       '</small></td><td class="money">' + (row.amount === undefined ? '' : money(row.amount)) + '</td>' + (now ? '<td>' + esc(row.sheet) + '</td>'
         : '<td>' + esc(row.ref) + '<small>' + (row.refDate ? dateText(row.refDate) : '') + '</small></td><td class="money">' + (row.base === undefined ? '' : money(row.base)) + '</td>') + '<td class="wide">' + toneOf(row) +
       '<small>' + esc(stateText(row)) + (row.choices && !row.ref ? ' · ' + row.choices + ' BR cùng tiền' : '') + '</small></td><td><button type="button" class="button ghost small" data-action="row" data-index="' + all.indexOf(row) + '">' + choiceText(row) + '</button></td></tr>');
@@ -360,7 +361,7 @@ function renderReceipts() {
   const {result, decisions} = ui.view;
   if (!result) return heading('Ghép BR') + emptyResult();
   const count = name => name === priorTab ? result.prior.length : result.payments.filter(row => name === nowTab ? row.now : row.sheet === name).length;
-  return heading('Ghép BR', 'Mở một dòng để chọn BR, bỏ ghép hoặc đổi khoản 113. Cùng số hóa đơn thì ghép được cả khi khác phương thức hoặc lệch tối đa 1.000 đ.') + (result.ready ? '' : notes(['Nạp RUN112 và CTB để ghép tiền về.'])) +
+  return heading('Ghép BR', 'Mở một dòng để xem cách xử lý, chọn BR, bỏ ghép hoặc đổi khoản 113. Cùng số hóa đơn thì ghép được cả khi khác phương thức hoặc lệch tối đa 1.000 đ.') + (result.ready ? '' : notes(['Nạp RUN112 và CTB để ghép tiền về.'])) +
     '<section class="panel fill"><div class="tab-row">' + segments(paymentTabs.map(name => [name, name + ' · ' + number.format(count(name))]), ui.sheet, 'sheet') + '</div><div class="check-tools">' +
     '<label>Center<select data-input="center"><option value="">Tất cả</option>' + result.centers.map(({code}) => '<option' + (code === ui.center ? ' selected' : '') + '>' + esc(code) + '</option>').join('') + '</select></label>' +
     ([nowTab, priorTab].includes(ui.sheet) ? '' : '<label>Trạng thái<select data-input="filter">' + Object.entries(paymentFilters).map(([key, [label]]) => '<option value="' + key + '"' + (key === ui.filter ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>') +
@@ -381,10 +382,31 @@ function acrossCard(row) {
     table([row.id ? 'BR' : 'Số HĐ', 'Ngày', 'Tab', row.id ? 'Tiền GL' : 'Tiền Hub', ...(apart ? ['GL − Hub'] : []), ''], lines, {label: 'Cùng hóa đơn'}) + '</div>';
 }
 
+// The contract or order codes of a row, each opening its page on the Hub when the Hub gave its address.
+const paperLinks = row => (row.papers ?? []).map(([code, url]) => url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(code) + '</a>' : esc(code)).join('<br>');
+const copyButton = (label, text) => button(label, 'copy', {tone: 'secondary small', data: {text}});
+
+// What is already known about a row and what to do next.
+function guideCard(row) {
+  const guide = guideOf(row);
+  if (!guide) return '';
+  const name = row.contract ? 'hợp đồng' : 'phiếu', mark = {true: ['yes', 'Có'], false: ['no', 'Chưa'], null: ['unknown', 'Chưa rõ']};
+  const papers = () => (row.papers ?? []).map(([code, url]) => '<div class="copy-line"><code>' + esc(url || code) + '</code>' + copyButton(url ? 'Copy link ' + name : 'Copy mã ' + name, url || code) + '</div>' +
+    (url ? '' : '<small>Chưa có link từ Hub. Tìm ' + name + ' trên Hub theo mã này.</small>')).join('');
+  return '<div class="detail-card guide"><h3>Cách xử lý</h3><p>' + esc(guide.summary) + '</p>' +
+    (guide.places.length ? '<ul class="places">' + guide.places.map(({name: place, has, text}) => '<li class="' + mark[has][0] + '"><b>' + esc(place) + ' · ' + mark[has][1] + '</b><span>' + esc(text) + '</span></li>').join('') + '</ul>' : '') +
+    '<ol>' + guide.steps.map(step => '<li>' + esc(step.text) + (step.copy ? '<div class="copy-line"><code>' + esc(step.copy) + '</code>' + copyButton('Copy', step.copy) + '</div>' : '') + (step.paper ? papers() : '') + '</li>').join('') + '</ol></div>';
+}
+
+function orderCard(row, fact) {
+  return '<div class="detail-card"><h3>Phiếu RT01</h3>' + fact([['Order code', paperLinks(row)], ['Ngày thanh toán', row.date ? dateText(row.date) : ''], ['Học viên', esc(row.student)], ['Phương thức', esc(row.method)], ['Status', esc(row.status)], ['Tiền', money(row.amount)], ['Số hóa đơn', invoiceText(row.invoice) || 'Chưa có']]) +
+    table(['Product code', 'Tên', 'SL', 'Tiền'], row.items.map(item => '<tr><td>' + esc(item.code) + '</td><td class="wide">' + esc(item.name) + '</td><td>' + esc(item.quantity) + '</td><td class="money">' + money(item.amount) + '</td></tr>'), {label: 'Sản phẩm'}) + '</div>';
+}
+
 async function rowDetail(index) {
   const row = ui.view.result.payments[index];
   const fact = list => '<dl class="detail-grid">' + list.filter(([, value]) => value !== '' && value != null).map(([name, value]) => '<div><dt>' + name + '</dt><dd>' + value + '</dd></div>').join('') + '</dl>';
-  const invoice = row.id || row.amount !== undefined ? '<div class="detail-card"><h3>Hóa đơn</h3>' + fact([['Số', invoiceText(row.invoice)], ['Ngày', row.date ? dateText(row.date) : ''], ['Học viên', esc(row.student)], ['KOC', esc(row.koc)], ['Phương thức', esc([row.method, row.bank].filter(Boolean).join(' · '))], ['Tiền Hub', money(row.amount)]]) + '</div>' : '';
+  const guide = guideCard(row), invoice = row.items ? orderCard(row, fact) : row.id || row.amount !== undefined ? '<div class="detail-card"><h3>Hóa đơn</h3>' + fact([['Số', invoiceText(row.invoice)], [row.contract ? 'Contract code' : 'Order code', paperLinks(row)], ['Ngày', row.date ? dateText(row.date) : ''], ['Học viên', esc(row.student)], ['KOC', esc(row.koc)], ['Phương thức', esc([row.method, row.bank].filter(Boolean).join(' · '))], ['Tiền Hub', money(row.amount)]]) + '</div>' : '';
   const receipt = row.ref ? '<div class="detail-card"><h3>BR</h3>' + fact([['Mã', esc(row.ref)], ['Ngày', dateText(row.refDate)], ['Tài khoản', esc(row.account)], ['Tiền GL', money(row.base)], ['VN_DESC2', esc(row.token)], ['Dòng RUN112', row.glRow], ['Diễn giải', esc(row.description)]]) + '</div>' : '';
   const acts = [];
   if (row.id && row.ref && row.state === 'Khớp thủ công') acts.push(button('Bỏ ghép BR này', 'pair', {data: {id: row.id, br: ''}}));
@@ -393,7 +415,7 @@ async function rowDetail(index) {
     if (row.marked) acts.push(button('Theo web tự tính', 'mark', {tone: 'ghost', data: {id: row.id, value: ''}}));
   }
   if (!row.id && row.br && row.from) acts.push(row.sheet === pendingTab ? button('Trả về ' + row.from, 'move', {data: {br: row.br, away: ''}}) : button('Chuyển sang BR chờ phân loại', 'move', {data: {br: row.br, away: '1'}}));
-  openDrawer(row.center + ' · ' + (invoiceText(row.invoice) || row.ref), '<div class="detail-title">' + toneOf(row) + '<p>' + esc(stateText(row)) + '</p></div>' + invoice + receipt + acrossCard(row) + '<div id="choices"></div>' + (acts.length ? '<div class="button-row">' + acts.join('') + '</div>' : ''));
+  openDrawer(row.center + ' · ' + (invoiceText(row.invoice) || row.ref || row.order), '<div class="detail-title">' + toneOf(row) + '<p>' + esc(stateText(row)) + '</p></div>' + (invoice ? invoice + guide + receipt : receipt + guide) + acrossCard(row) + '<div id="choices"></div>' + (acts.length ? '<div class="button-row">' + acts.join('') + '</div>' : ''));
   if (!row.id || (row.ref && row.state !== 'Khớp thủ công') || !ui.view.result.ready) return;
   try {
     const {value} = await ask('choices', {id: row.id});
@@ -550,6 +572,18 @@ const handlers = {
   'journal-page'({value}) { ui.journalPage = Number(value); render(true); },
   'center-filter'({value}) { ui.centerFilter = value; render(true); },
   row: ({index}) => rowDetail(Number(index)),
+  // The answer is written on the button, because the detail panel covers the notices of the page.
+  async copy({text}, target) {
+    const label = target.dataset.label ??= target.textContent;
+    try {
+      await navigator.clipboard.writeText(text);
+      target.textContent = 'Đã copy';
+    } catch {
+      getSelection().selectAllChildren(target.previousElementSibling);
+      target.textContent = 'Nhấn Ctrl + C';
+    }
+    setTimeout(() => { target.textContent = label; }, 2500);
+  },
   async pair({id, br}) { drawer.close(); await change('pair', {id, br}, br ? 'Đang ghép BR' : 'Đang bỏ ghép'); },
   async mark({id, value}) { drawer.close(); await change('mark', {id, value: value === '' ? null : value === 'true'}); },
   async move({br, away}) { drawer.close(); await change('move', {br, away: Boolean(away)}); }
@@ -557,7 +591,7 @@ const handlers = {
 
 document.addEventListener('click', event => {
   const target = event.target.closest('[data-action]');
-  if (target && !target.disabled) return void handlers[target.dataset.action]?.({...target.dataset});
+  if (target && !target.disabled) return void handlers[target.dataset.action]?.({...target.dataset}, target);
   if (event.target.closest('[data-close]') || event.target === drawer) drawer.close();
   const picker = content.querySelector('.center-picker[open]');
   if (picker && !picker.contains(event.target)) {

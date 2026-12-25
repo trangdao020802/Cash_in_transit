@@ -1,7 +1,7 @@
 import {regions} from './centers.mjs';
 import {upper} from './domain.mjs';
 import {
-  contractLinks, hubJob, hubMatch, hubOrigin, hubScopes, lateDays, maxRows, paymentPath, paymentUrl, retailOrigin, retailPath, retailSizes, retailUrl, sunColumns,
+  contractLinks, hubJob, hubMatch, hubOrigin, hubScopes, lateDays, maxRows, orderLinks, paymentPath, paymentUrl, retailOrigin, retailPath, retailSizes, retailUrl, sunColumns,
   sunPageSize, sunParams, sunPath, sunRanges, sunUrl, taxColumns, taxOrigin, taxRow, taxScope, todaySerial
 } from './hub-protocol.mjs';
 import {
@@ -228,7 +228,7 @@ async function settle(run, spec, limit, label, {skip, expect = 0, soft} = {}) {
 // Reads the pages after `first` with the report's own page buttons.
 async function followPages(run, spec, label, first) {
   const {total} = first, seen = new Set([first.mark]);
-  let {rows} = first, data = first;
+  let {rows, links = []} = first, data = first;
   run.paging = true;
   try {
     for (let page = 2; data.more && (total === null || rows.length < total) && rows.length <= maxRows; page++) {
@@ -239,6 +239,7 @@ async function followPages(run, spec, label, first) {
       if (seen.has(data.mark)) throw Error(label + ' trả trùng trang ' + page + '. Bấm lấy lại.');
       seen.add(data.mark);
       rows = rows.concat(data.rows);
+      links = links.concat(data.links ?? []);
     }
   } finally {
     run.paging = false;
@@ -246,7 +247,7 @@ async function followPages(run, spec, label, first) {
   if (total !== null && rows.length !== total) {
     throw short(label, total, rows.length);
   }
-  return {rows, notes: total === null && seen.size > 1 ? [label + ' không hiện tổng số dòng; đã đọc ' + seen.size + ' trang đến trang cuối.'] : []};
+  return {rows, links, notes: total === null && seen.size > 1 ? [label + ' không hiện tổng số dòng; đã đọc ' + seen.size + ' trang đến trang cuối.'] : []};
 }
 
 // Gets every row of a report whose first page has been read: first with the page size in the
@@ -262,15 +263,16 @@ async function everyRow(run, report, first) {
     let data = await settle(run, spec, limit, label, {expect: total, soft: true});
     if (!data || data.count <= size) return null;
     const step = data.count, goal = data.total ?? total;
-    let {rows} = data;
+    let {rows, links = []} = data;
     for (let page = 2; rows.length < goal; page++) {
       run.step(label + ' · trang ' + page + ' · ' + rows.length + '/' + goal + ' dòng');
       await run.go(report.url(step, page));
       data = await settle(run, {...spec, anyPage: true}, limit, label, {expect: Math.min(step, goal - rows.length), soft: true});
       if (!data?.count || (data.start !== undefined && data.start !== rows.length + 1)) return null;
       rows = rows.concat(data.rows);
+      links = links.concat(data.links ?? []);
     }
-    return rows.length === goal ? {rows, notes: []} : null;
+    return rows.length === goal ? {rows, links, notes: []} : null;
   };
   const whole = await byAddress();
   if (whole) return whole;
@@ -306,7 +308,7 @@ function deliver(run, headers, rows, extra = {}) {
 }
 
 const plainName = value => value.toLowerCase().replace(/[^a-z0-9]/g, '');
-const paymentSpec = {path: paymentPath, query: {}, loose: true, anchor: ['centercode', 'invoicedate', 'vatinvoiceno'], keys: ['centercode', 'invoicedate'], links: true,
+const paymentSpec = {path: paymentPath, query: {}, loose: true, anchor: ['centercode', 'invoicedate', 'vatinvoiceno'], keys: ['centercode', 'invoicedate'], link: ['contractcode', 'contractno'],
   columns: pmlColumns.map(plainName)};
 const range = job => ({fromDate: job.from, toDate: job.to});
 const allCenters = new Set(regions.nationwide.centers.map(upper));
@@ -324,6 +326,13 @@ function centersIn(codes, {headers, rows}) {
     own ? present.add(own) : strays.add(code);
   }
   return {present, strays: [...strays]};
+}
+
+// Says how many codes have no link, and why, so the rule can be corrected from a picture of the note.
+function linkNotes(name, {bare, odd, shape}) {
+  if (!bare && !odd) return [];
+  const why = [bare ? bare + ' mã Hub không gắn link' : '', odd ? odd + ' mã có địa chỉ lạ' : ''].filter(Boolean).join(', ');
+  return ['Chưa gắn được link cho ' + (bare + odd) + ' ' + name + ': ' + why + '.' + (shape ? ' Link trên Hub có dạng ' + shape + '.' : '')];
 }
 
 // Payment List takes the whole choice from its address. The first 50 rows come with the
@@ -354,10 +363,8 @@ async function readPayments(run) {
   }
   const rows = parts.flatMap(part => part.rows);
   if (!rows.length) throw Error('Payment List không có dòng nào cho Region ' + place + ' và ' + job.centers.length + ' center đã chọn trong kỳ này.');
-  const {headers} = parts.find(part => part.count), {links, odd} = contractLinks(parts.flatMap(part => part.links));
-  const column = headers.findIndex(label => ['contractcode', 'contractno'].includes(plainName(label)));
-  const bare = new Set(rows.map(row => upper(row[column])).filter(code => code && !links[code]));
-  if (bare.size) notes.push('Chưa gắn được link cho ' + bare.size + ' mã hợp đồng.' + (odd ? ' Địa chỉ trên Hub có dạng ' + odd + '.' : ''));
+  const {headers} = parts.find(part => part.count), found = contractLinks(parts.flatMap(part => part.links)), {links} = found;
+  notes.push(...linkNotes('mã hợp đồng', found));
   deliver(run, headers, rows, {notes, links});
 }
 
@@ -365,7 +372,7 @@ async function readRetail(run) {
   const {job} = run, label = 'RT01', parts = [], notes = new Set();
   for (const {regionId, codes, ids} of hubScopes(job)) {
     const spec = {path: retailPath, query: {regionId, ...range(job)}, loose: true, anchor: ['ordercode', 'einvoice', 'paymentmethod'],
-      keys: ['ordercode', 'productname', 'productcode', 'amount'], columns: retailColumns.map(plainName), single: ['quantity', 'price', 'amount']};
+      keys: ['ordercode', 'productname', 'productcode', 'amount'], columns: retailColumns.map(plainName), single: ['quantity', 'price', 'amount'], link: ['ordercode']};
     const read = async centers => {
       const report = {label, spec, limit: 5 * minutes, sizes: [...retailSizes], url: (size, page) => retailUrl(job, regionId, centers, size, page, report.sizes)};
       run.step('Mở RT01' + (centers.length ? ' với ' + centers.length + ' center đã chọn' : ' của cả vùng'));
@@ -384,7 +391,9 @@ async function readRetail(run) {
   }
   const rows = parts.flatMap(part => part.rows);
   if (!rows.length) notes.add('RT01 không có dòng nào cho vùng và kỳ này.');
-  deliver(run, (parts.find(part => part.rows.length) ?? parts[0]).headers, rows, {notes: [...notes]});
+  const found = orderLinks(parts.flatMap(part => part.links)), {links} = found;
+  for (const note of linkNotes('mã phiếu', found)) notes.add(note);
+  deliver(run, (parts.find(part => part.rows.length) ?? parts[0]).headers, rows, {notes: [...notes], links});
 }
 
 async function readLedger(run) {

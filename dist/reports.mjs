@@ -61,7 +61,7 @@ export function checkSummary(result, lines = checkLines(result)) {
     return {code: report.code, l07: result.centers[index].l07, pml: report.pmlTotal, retail: report.retailTotal, paid, received, now, prior,
       ledgerGap: result.ready ? paid - received + prior - now : null, issued, invoiceGap: issued === null ? null : paid - issued,
       sourceGap: paid - report.pmlTotal - report.retailTotal,
-      review: own.filter(line => [states.check, states.alone].includes(line.status)).length};
+      review: own.filter(line => [states.check, states.alone].includes(line.status)).length + result.orders.filter(order => order.center === report.code).length};
   });
 }
 

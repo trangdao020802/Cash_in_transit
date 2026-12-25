@@ -172,7 +172,8 @@ function noReceipts(inPeriod, refused, info) {
 const toolStates = {'hoa don moi': 'Hóa đơn gốc', 'da bi thay the': 'Bị thay thế', 'da bi dieu chinh': 'Bị điều chỉnh', 'da bi huy': 'Đã hủy'};
 
 // The Hub's "E-invoice Status" filter set to Paid, applied to the column of the same name.
-function onlyPaid(lines, notes) {
+// What is left out is remembered, so the page can tell why an invoice is missing.
+function onlyPaid(lines, notes, skipped) {
   if (!lines.some(({cells}) => clean(cells[8]))) {
     if (lines.length) notes.push('Payment List không có cột Invoice status nên web không lọc được hóa đơn Paid.');
     return lines;
@@ -180,7 +181,10 @@ function onlyPaid(lines, notes) {
   const left = new Map();
   const paid = lines.filter(({cells}) => {
     const status = clean(cells[8]) || '(trống)', keep = words(status) === 'paid';
-    if (!keep) left.set(status, (left.get(status) ?? 0) + 1);
+    if (!keep) {
+      left.set(status, (left.get(status) ?? 0) + 1);
+      skipped.push({center: clean(cells[2]), invoice: invoiceNumber(cells[15]), status});
+    }
     return keep;
   });
   if (left.size) notes.push('Chỉ lấy hóa đơn Paid, đã bỏ ' + [...left].map(([status, count]) => count + ' dòng ' + status).join(', ') + '.');
@@ -189,7 +193,7 @@ function onlyPaid(lines, notes) {
 
 const builders = {
   pml(lines, info, issues, map, meta) {
-    const used = onlyPaid(lines.filter(({cells}) => clean(cells[2]) && (clean(cells[14]) || clean(cells[31]))), meta.notes);
+    const used = onlyPaid(lines.filter(({cells}) => clean(cells[2]) && (clean(cells[14]) || clean(cells[31]))), meta.notes, meta.skipped);
     const order = monthFirst(used.map(line => line.cells[14]), info, false);
     return used.map(({no, cells}) => {
       const date = parseDate(cells[14], order);
@@ -203,18 +207,21 @@ const builders = {
     });
   },
   retail(lines, info, issues) {
-    const used = lines.filter(({cells}) => clean(cells[0]) && clean(cells[5]));
-    const order = monthFirst(used.map(line => line.cells[6]), info, true);
+    // Orders without an invoice stay for the follow-up list; their blanks are no reason to stop.
+    const billed = ({cells}) => clean(cells[5]) !== '';
+    const used = lines.filter(line => clean(line.cells[0]) && (billed(line) || clean(line.cells[4])));
+    const dated = used.some(billed) ? used.filter(billed) : used, order = monthFirst(dated.map(line => line.cells[6]), info, true);
     return used.map(({no, cells}) => {
       const date = parseDate(cells[6], order);
       const amount = parseAmount(cells[13]);
       const invoice = invoiceNumber(cells[5]);
-      if (!info.has(date)) issues.add(no, retailColumns[6], cells[6], dateIssue(date, info));
-      if (amount === null) issues.add(no, retailColumns[13], cells[13], 'số tiền không hợp lệ');
+      const strict = billed({cells});
+      if (strict && !info.has(date)) issues.add(no, retailColumns[6], cells[6], dateIssue(date, info));
+      if (strict && amount === null) issues.add(no, retailColumns[13], cells[13], 'số tiền không hợp lệ');
       if (invoice > 0 && /^\d+$/.test(clean(cells[5]))) cells[5] = invoiceText(invoice);
       cells[6] = date;
-      cells[13] = amount;
-      return {no, raw: cells, center: clean(cells[0]), student: clean(cells[3]), order: clean(cells[4]), invoice, date, amount,
+      cells[13] = amount ?? 0;
+      return {no, raw: cells, center: clean(cells[0]), student: clean(cells[3]), order: clean(cells[4]), invoice, date, amount: amount ?? 0,
         method: clean(cells[14])};
     });
   },
@@ -249,7 +256,9 @@ const builders = {
       if (info.has(date)) meta.inPeriod = (meta.inPeriod ?? 0) + 1;
       if (date < info.start) continue;
       if (failed >= 0) {
-        refused[failed].push({no, value: values[receiptRules[failed].at]});
+        const {at, hidden} = receiptRules[failed];
+        refused[failed].push({no, value: values[at]});
+        if (at) meta.skipped.push({no, ref, l07: upper(l07), why: hidden ? layouts.gl.columns[at] + ' không có chữ Tuition' : layouts.gl.columns[at] + ' = ' + (values[at].slice(0, 30) || 'trống')});
         continue;
       }
       const amount = parseAmount(cells[4]);
@@ -282,7 +291,7 @@ export function readSource(kind, sheets, period, name) {
   }
   const lines = sheet.rows.slice(index + 1).map(({no, cells}) => ({no, cells: map.map(column => column < 0 ? '' : cells[column] ?? '')}));
   const issues = new Issues(layout.label, sheet.name);
-  const meta = {notes: []};
+  const meta = {notes: [], skipped: []};
   const rows = builders[kind](lines, info, issues, map, meta);
   issues.stop();
   if (kind === 'pml' && !rows.length) throw Error('Payment List không có ' + (meta.notes.length ? 'hóa đơn Paid' : 'dòng') + ' nào của kỳ ' + info.label + '.');
