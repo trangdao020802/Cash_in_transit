@@ -1,5 +1,6 @@
 import {regions} from './centers.mjs';
 import {dateText, invoiceText, periodInfo, upper, words} from './domain.mjs';
+import {gapText} from './reconcile.mjs';
 import {hubChannel, hubVersion, openPages} from './hub-protocol.mjs';
 
 const paths = {
@@ -254,7 +255,7 @@ function renderResult() {
   const {result} = ui.view;
   if (!result) return heading('Kết quả') + emptyResult();
   const {centers} = result, sum = key => add(centers, center => center.check[key]);
-  const review = sum('review'), wrong = centers.filter(center => center.totals.status === 'LỆCH').length, gap = result.ready ? sum('ledgerGap') : null;
+  const review = sum('review'), wrong = centers.filter(center => center.totals.status === 'LỆCH').length, gap = result.ready ? sum('ledgerGap') : null, accepted = result.payments.filter(row => row.gap).length;
   const cell = value => '<td class="money' + (value && Math.abs(value) >= 0.5 ? ' negative' : '') + '">' + money(value) + '</td>';
   const rows = centers.map(({code, l07, totals, check}) => '<tr><td><button type="button" class="ref-button" data-action="center" data-code="' + esc(code) + '">' + esc(code) + '</button><small>' + esc(l07 || 'Thiếu L07') + '</small></td>' +
     [totals.card, totals.trans, totals.cash, totals.paid].map(value => '<td class="money">' + money(value) + '</td>').join('') + '<td class="money">' + money(totals.issued) + '</td><td>' +
@@ -266,7 +267,7 @@ function renderResult() {
   return heading('Kết quả kỳ ' + periodInfo(ui.view.period).label, centers.length + ' center có trong Payment List.', button('Từng center (ZIP)', 'download', {glyph: 'download', data: {what: 'centers'}}) +
     button('File cả kỳ', 'download', {tone: 'primary', glyph: 'download', data: {what: 'period'}})) + notes(result.warnings) +
     '<div class="kpis">' + kpi('Card + Trans + Cash', money(sum('paid')), wrong ? wrong + ' center lệch với hóa đơn hoặc nguồn' : 'Khớp nguồn và hóa đơn đã nạp') + kpi('Tiền về Nợ 112', money(result.ready ? sum('received') : null), result.ready ? 'Trên RUN112 trong kỳ' : 'Chưa nạp RUN112') +
-    kpi('113 tháng này', money(result.ready ? sum('now') : null), result.payments.filter(row => row.now).length + ' hóa đơn') + kpi('Lệch PML và GL', money(gap), review ? review + ' khoản cần kiểm tra' : 'Không còn khoản cần kiểm tra', gap && Math.abs(gap) >= 0.5) + '</div>' +
+    kpi('113 tháng này', money(result.ready ? sum('now') : null), result.payments.filter(row => row.now).length + ' hóa đơn') + kpi('Lệch PML và GL', money(gap), [review ? review + ' khoản cần kiểm tra' : '', accepted ? accepted + ' khoản ghép tay còn lệch' : ''].filter(Boolean).join(' · ') || 'Không còn khoản cần kiểm tra', gap && Math.abs(gap) >= 0.5) + '</div>' +
     '<section class="panel result-panel">' + table(['Center', 'Card', 'Trans', 'Cash', 'Tổng', 'Hóa đơn', 'Đối chiếu', 'Tiền về 112', '113 tháng này', '113 tháng trước', 'Lệch GL', 'Cần kiểm'], rows, {className: 'result-table', label: 'Kết quả theo center', foot}) + '</section>';
 }
 
@@ -291,7 +292,7 @@ function paymentRows() {
   if (ui.sheet === paymentTabs[4]) return result.prior.filter(inScope);
   return result.payments.filter(row => row.sheet === ui.sheet && inScope(row) && paymentFilters[ui.filter][1](row));
 }
-const stateText = row => row.tone !== 'green' ? row.state : row.auto ? 'Cặp cùng tiền duy nhất' : row.state === 'Khớp thủ công' ? 'Bạn đã chọn' + (row.receiptSheet ? ' · BR ở tab ' + row.receiptSheet : '') : 'Theo VN_DESC2 trên CTB';
+const stateText = row => row.tone !== 'green' ? row.state : row.auto ? 'Cặp cùng tiền duy nhất' : row.state === 'Khớp thủ công' ? 'Bạn đã chọn' + (row.receiptSheet ? ' · BR ở tab ' + row.receiptSheet : '') + (row.gap ? ' · ' + gapText(row.gap) : '') : 'Theo VN_DESC2 trên CTB';
 const choiceText = row => !row.id && row.across ? 'Chọn hóa đơn' : !row.ref && (row.choices || row.across) ? 'Chọn BR' : 'Mở';
 const toneOf = row => row.tone === 'green' ? pill('green', row.auto ? 'Tự ghép' : row.state === 'Khớp thủ công' ? 'Ghép tay' : 'Khớp') : row.tone === 'yellow' ? pill('amber', '113') : row.tone === 'orange' ? pill('red', row.id || row.amount ? 'Cần kiểm tra' : 'BR chưa ghép') : pill('neutral', 'Chưa có GL');
 
@@ -312,7 +313,7 @@ function renderReceipts() {
   const {result, decisions} = ui.view;
   if (!result) return heading('Ghép BR') + emptyResult();
   const count = name => name === paymentTabs[4] ? result.prior.length : result.payments.filter(row => row.sheet === name).length;
-  return heading('Ghép BR', 'Mở một dòng để chọn BR, bỏ ghép hoặc đổi khoản 113. Hóa đơn và BR khác phương thức cũng ghép được khi cùng số hóa đơn.') + (result.ready ? '' : notes(['Nạp RUN112 và CTB để ghép tiền về.'])) +
+  return heading('Ghép BR', 'Mở một dòng để chọn BR, bỏ ghép hoặc đổi khoản 113. Cùng số hóa đơn thì ghép được cả khi khác phương thức hoặc lệch tối đa 1.000 đ.') + (result.ready ? '' : notes(['Nạp RUN112 và CTB để ghép tiền về.'])) +
     '<section class="panel">' + '<div class="tab-row">' + segments(paymentTabs.map(name => [name, name + ' · ' + number.format(count(name))]), ui.sheet, 'sheet') + '</div><div class="check-tools">' +
     '<label>Center<select data-input="center"><option value="">Tất cả</option>' + result.centers.map(({code}) => '<option' + (code === ui.center ? ' selected' : '') + '>' + esc(code) + '</option>').join('') + '</select></label>' +
     (ui.sheet === paymentTabs[4] ? '' : '<label>Trạng thái<select data-input="filter">' + Object.entries(paymentFilters).map(([key, [label]]) => '<option value="' + key + '"' + (key === ui.filter ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>') +
@@ -320,14 +321,17 @@ function renderReceipts() {
     '<label title="Hóa đơn chưa có BR trong những ngày này được giữ lại để kiểm tra, chưa đưa vào 113">Nghi xuất bù đến ngày<input type="number" data-input="early" min="0" max="15" value="' + decisions.earlyDays + '"></label></div><div id="payment-list">' + paymentTable() + '</div></section>';
 }
 
-// The same invoice on two tabs: the Hub and the bank recorded different ways of paying.
+// The same invoice in the Hub and the GL, with another way of paying or a slightly different amount.
 function acrossCard(row) {
   if (!row.across) return '';
   const pair = (id, br) => '<td>' + button('Ghép', 'pair', {tone: 'primary', data: {id, br}}) + '</td></tr>';
-  const lines = row.id ? row.across.map(item => '<tr><td>' + esc(item.ref) + '<small>RUN112 dòng ' + item.glRow + '</small></td><td>' + dateText(item.refDate) + '</td><td>' + esc(item.sheet) + '</td><td class="money">' + money(item.base) + '</td>' + pair(row.id, item.br))
-    : row.across.map(item => '<tr><td>' + invoiceText(item.invoice) + '<small>' + esc(item.student) + (item.ref ? ' · đang ghép ' + esc(item.ref) : '') + '</small></td><td>' + dateText(item.date) + '</td><td>' + esc(item.sheet) + '</td><td class="money">' + money(item.amount) + '</td>' + pair(item.id, row.br));
-  return '<div class="detail-card"><h3>Cùng hóa đơn, khác phương thức</h3><p>Ghép xong, dòng này nằm ở tab của hóa đơn và BR không còn là khoản chưa ghép.</p>' +
-    table([row.id ? 'BR' : 'Số HĐ', 'Ngày', 'Tab', row.id ? 'Tiền GL' : 'Tiền Hub', ''], lines, {label: 'Cùng hóa đơn, khác phương thức'}) + '</div>';
+  const apart = row.across.some(item => item.gap), gap = item => apart ? '<td class="money">' + money(item.gap) + '</td>' : '';
+  const text = [row.across.some(item => item.sheet !== row.sheet) ? 'Ghép xong, dòng này nằm ở tab của hóa đơn và BR không còn là khoản chưa ghép.' : '',
+    apart ? 'Web không lập bút toán cho phần lệch, số này vẫn nằm trong cột Lệch GL ở trang Kết quả.' : ''].filter(Boolean).join(' ');
+  const lines = row.id ? row.across.map(item => '<tr><td>' + esc(item.ref) + '<small>RUN112 dòng ' + item.glRow + '</small></td><td>' + dateText(item.refDate) + '</td><td>' + esc(item.sheet) + '</td><td class="money">' + money(item.base) + '</td>' + gap(item) + pair(row.id, item.br))
+    : row.across.map(item => '<tr><td>' + invoiceText(item.invoice) + '<small>' + esc(item.student) + (item.ref ? ' · đang ghép ' + esc(item.ref) : '') + '</small></td><td>' + dateText(item.date) + '</td><td>' + esc(item.sheet) + '</td><td class="money">' + money(item.amount) + '</td>' + gap(item) + pair(item.id, row.br));
+  return '<div class="detail-card"><h3>Cùng hóa đơn</h3><p>' + text + '</p>' +
+    table([row.id ? 'BR' : 'Số HĐ', 'Ngày', 'Tab', row.id ? 'Tiền GL' : 'Tiền Hub', ...(apart ? ['GL − Hub'] : []), ''], lines, {label: 'Cùng hóa đơn'}) + '</div>';
 }
 
 async function rowDetail(index) {

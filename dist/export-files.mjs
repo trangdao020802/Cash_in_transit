@@ -1,5 +1,5 @@
 import {dateText, invoiceBelongs, parseAmount, periodInfo, upper} from './domain.mjs';
-import {pendingSheet, sheets} from './reconcile.mjs';
+import {pendingSheet, rowNote, sheets} from './reconcile.mjs';
 import {centerTotals, checkLines, checkSummary, journal, paymentSheets, totalPub} from './reports.mjs';
 import {hdColumns, pmlColumns, retailColumns} from './sources.mjs';
 import {bundle, columnName, workbook} from './xlsx-export.mjs';
@@ -31,7 +31,7 @@ export function paymentSheet(name, rows, prior, l07 = 'Tất cả') {
     filter: 'A3:R' + last, rows: [top, bands, heads, ...rows.map(row => {
       const shade = row.tone ? {fill: tones[row.tone]} : {};
       return [row.l07, date(row.date, 'time'), bill(row.invoice), row.student, row.koc, row.amount ? money(row.amount, shade) : '', row.method, row.bank, '',
-        row.ref, date(row.refDate), row.account, row.description, row.ref ? money(row.base, shade) : '', '', row.now ? money(row.now) : '', '', row.state];
+        row.ref, date(row.refDate), row.account, row.description, row.ref ? money(row.base, shade) : '', '', row.now ? money(row.now) : '', '', rowNote(row)];
     })]};
 }
 

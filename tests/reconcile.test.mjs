@@ -16,7 +16,7 @@ test('ghép theo VN_DESC2 và phân loại phần còn lại', () => {
   const result = run({
     pml: [card(10, day(10), 1000), card(11, day(11), 2000), card(12, day(1), 3000), card(13, day(30), 4000), card(14, day(12), 5000), card(15, day(13), 6000)],
     gl: [glRow('BRV10', day(11), 'Tuition by Card NVL', 1000), glRow('BRV13', day(2, 11), 'Tuition by Card NVL', 4000),
-      glRow('BRV14', day(12), 'Tuition by Card NVL', 5100), glRow('BRV99', day(12), 'Tuition by Card NVL', 700), glRow('BRV98', day(3), 'Tuition by Card NVL', 9000),
+      glRow('BRV14', day(12), 'Tuition by Card NVL', 6100), glRow('BRV99', day(12), 'Tuition by Card NVL', 700), glRow('BRV98', day(3), 'Tuition by Card NVL', 9000),
       glRow('BRV97', day(3), 'Tuition NVL', 1)],
     ctb: [ctbRow('BRV10', token(10, 10)), ctbRow('BRV13', token(13, 30)), ctbRow('BRV14', token(14, 12)), ctbRow('BRV98', token(500, 28, '09'))]
   });
@@ -28,8 +28,8 @@ test('ghép theo VN_DESC2 và phân loại phần còn lại', () => {
     ['BRV97', 'RUN112 dòng 13 · Chưa xác định Card/Cash/Trans từ diễn giải.', 'orange']]);
   assert.deepEqual(result.prior.map(row => row.ref), ['BRV98']);
   const [summary] = checkSummary(result);
-  assert.deepEqual([summary.received, summary.now, summary.prior], [1000 + 5100 + 700 + 1 + 9000, 12000, 9000]);
-  assert.equal(summary.ledgerGap, 21000 - 15801 + 9000 - 12000);
+  assert.deepEqual([summary.received, summary.now, summary.prior], [1000 + 6100 + 700 + 1 + 9000, 12000, 9000]);
+  assert.equal(summary.ledgerGap, 21000 - 16801 + 9000 - 12000);
   assert.equal(checkLines(result).filter(line => line.status === states.alone).length, 3);
 });
 
@@ -56,9 +56,9 @@ test('tự chọn BR chỉ khi có đúng một cặp cùng tiền', () => {
 
 test('cùng hóa đơn nhưng khác phương thức thì ghép tay được giữa hai tab', () => {
   const input = {
-    pml: [card(717, day(14), 120), card(718, day(15), 120), card(719, day(16), 500), card(720, day(17), 900)],
+    pml: [card(717, day(14), 120), card(718, day(15), 120), card(719, day(16), 500), card(720, day(17), 9000)],
     gl: [glRow('BRV245', day(14), 'Tuition Trans NVL', 120), glRow('BRV300', day(15), 'Tuition Trans NVL', 120), glRow('BRV301', day(16), 'Tuition NVL', 500),
-      glRow('BRV302', day(17), 'Tuition Trans NVL', 901)],
+      glRow('BRV302', day(17), 'Tuition Trans NVL', 10001)],
     ctb: [ctbRow('BRV245', token(717, 14)), ctbRow('BRV300', token(999, 14)), ctbRow('BRV301', token(719, 16)), ctbRow('BRV302', token(720, 17))]
   };
   const invoice = (result, number) => result.payments.find(row => row.id && row.invoice === number);
@@ -75,11 +75,43 @@ test('cùng hóa đơn nhưng khác phương thức thì ghép tay được gi�
   assert.deepEqual([row.sheet, row.ref, row.base, row.state, row.tone, row.receiptSheet, row.now], ['Card', 'BRV245', 120, states.manual, 'green', 'Trans', 0]);
   assert.deepEqual([invoice(done, 719).ref, lone(done, 'BRV245').length, lone(done, 'BRV301').length], ['BRV301', 0, 0]);
   assert.deepEqual([after.paid, after.received, after.ledgerGap, after.review], [before.paid, before.received, before.ledgerGap, before.review - 4]);
-  assert.deepEqual([centerTotals(done.reports[0]).card, centerTotals(done.reports[0]).trans], [1640, 0]);
+  assert.deepEqual([centerTotals(done.reports[0]).card, centerTotals(done.reports[0]).trans], [9740, 0]);
 
   const away = run(input, {moved: [lone(first, 'BRV245')[0].br]});
   assert.deepEqual(invoice(away, 717).across.map(item => [item.sheet, item.ref]), [[pendingSheet, 'BRV245']]);
   assert.equal(invoice(run(input, {pairs: {[row.id]: ''}}), 717).across.length, 1);
+});
+
+test('cùng hóa đơn lệch tối đa 1.000 đ thì ghép tay được và vẫn giữ số lệch', async () => {
+  const input = {
+    pml: [card(576, day(12), 23712000), card(577, day(13), 50000), card(578, day(14), 70000), card(579, day(15), 90000), card(580, day(16), 500)],
+    gl: [glRow('BRV258', day(12), 'Tuition by Card NVL', 23713000), glRow('BRV259', day(13), 'Tuition Trans NVL', 49500),
+      glRow('BRV260', day(14), 'Tuition by Card NVL', 71001), glRow('BRV261', day(15), 'Tuition by Card NVL', 91000), glRow('BRV262', day(16), 'Tuition by Card NVL', -400)],
+    ctb: [ctbRow('BRV258', token(576, 12)), ctbRow('BRV259', token(577, 13)), ctbRow('BRV260', token(578, 14)), ctbRow('BRV261', token(888, 15)), ctbRow('BRV262', token(580, 16))]
+  };
+  const invoice = (result, number) => result.payments.find(row => row.id && row.invoice === number);
+  const lone = (result, ref) => result.payments.find(row => !row.id && row.ref === ref);
+  const first = run(input), before = checkSummary(first)[0];
+  // Only the same invoice counts: 578 is 1.001 đ apart, 579 belongs to another invoice, 580 has the opposite sign.
+  assert.deepEqual([576, 577, 578, 579, 580].map(number => (invoice(first, number).across ?? []).map(item => [item.sheet, item.ref, item.gap])),
+    [[['Card', 'BRV258', 1000]], [['Trans', 'BRV259', -500]], [], [], []]);
+  assert.deepEqual([invoice(first, 576).ref, invoice(first, 576).tone], [undefined, 'orange']);
+  assert.equal(invoice(first, 576).state, 'Cùng hóa đơn với BRV258, GL lớn hơn Hub 1.000 đ');
+  assert.equal(invoice(first, 577).state, 'Cùng hóa đơn với BRV259 ở sheet Trans, GL nhỏ hơn Hub 500 đ');
+  assert.match(lone(first, 'BRV258').state, /của CTB, cùng hóa đơn với 00000576, GL lớn hơn Hub 1\.000 đ\.$/);
+  assert.equal(lone(first, 'BRV258').across[0].id, invoice(first, 576).id);
+
+  const pairs = {[invoice(first, 576).id]: lone(first, 'BRV258').br};
+  const done = run(input, {pairs}), after = checkSummary(done)[0], row = invoice(done, 576);
+  assert.deepEqual([row.ref, row.amount, row.base, row.gap, row.state, row.tone, row.now], ['BRV258', 23712000, 23713000, 1000, states.manual, 'green', 0]);
+  assert.equal(lone(done, 'BRV258'), undefined);
+  assert.deepEqual([after.paid, after.received, after.ledgerGap, after.review], [before.paid, before.received, before.ledgerGap, before.review - 2]);
+  const line = checkLines(done).find(item => item.invoice === 576);
+  assert.deepEqual([line.status, line.difference, line.note], [states.offset, -1000, 'Khớp thủ công · GL lớn hơn Hub 1.000 đ']);
+  const sheets = await readSheets(new File([await periodWorkbook(done, {})], 'a.xlsx'));
+  const printed = sheets.find(sheet => sheet.name === 'Card').rows.find(item => item.cells[9] === 'BRV258').cells;
+  assert.equal(printed[17], 'Khớp thủ công · GL lớn hơn Hub 1.000 đ');
+  assert.equal(invoice(run(input, {pairs: {[row.id]: ''}}), 576).across.length, 1);
 });
 
 test('chuyển BR sang chờ phân loại và đánh dấu 113 bằng tay', () => {

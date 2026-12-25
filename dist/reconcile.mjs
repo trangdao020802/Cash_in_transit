@@ -6,8 +6,13 @@ export const sheets = Object.freeze(['Card', 'Trans', 'Cash']);
 export const pendingSheet = 'BR chờ phân loại';
 export const states = Object.freeze({
   matched: 'Khớp chứng từ', manual: 'Khớp thủ công', now: 'Tiền đang chuyển tháng này', prior: 'Tiền đang chuyển tháng trước',
-  alone: 'BR chưa ghép hóa đơn', check: 'Cần kiểm tra'
+  alone: 'BR chưa ghép hóa đơn', check: 'Cần kiểm tra', offset: 'Ghép tay, còn lệch tiền'
 });
+// The largest difference between the Hub and the GL that the user may accept by hand.
+const maxGap = 1000;
+const gapOf = (amount, base) => (cents(base) - cents(amount)) / 100;
+export const gapText = gap => gap ? 'GL ' + (gap > 0 ? 'lớn' : 'nhỏ') + ' hơn Hub ' + Math.abs(gap).toLocaleString('vi-VN') + ' đ' : '';
+export const rowNote = row => row.state + (row.gap ? ' · ' + gapText(row.gap) : '');
 const severalTokens = 'Nhiều VN_DESC2';
 const mark = '\u241f';
 
@@ -297,6 +302,8 @@ function centerPayments(center, report, books, info, options, output) {
       if (used.has(posting)) {
         Object.assign(row, withReceipt(posting), {tone: 'green', state: hand ? states.manual : states.matched, auto: hand && auto.has(key)});
         if (posting.method !== sheet) row.receiptSheet = posting.method;
+        const gap = hand ? gapOf(trade.amount, posting.amount) : 0;
+        if (gap) row.gap = gap;
       } else if (future) {
         row.state = 'BR về ' + dateText(future.date) + ' ' + future.ref;
         if (books.linked && trade.amount > 0) row.tone = 'yellow';
@@ -378,27 +385,31 @@ function pickSingles(rows, info, blocked) {
   return picks;
 }
 
-// A customer may pay another way than the Hub recorded, which puts the receipt on another tab.
-// VN_DESC2 then shows that both belong to one invoice. The user decides whether to pair them.
-function linkTabs(rows, info) {
-  const key = (l07, invoice, amount) => l07 + '|' + invoice + '|' + cents(amount);
+// A receipt can carry the VN_DESC2 of an invoice and still not match it: the customer paid another way
+// than the Hub recorded, or a slightly different amount. The user decides whether to pair them.
+function linkInvoices(rows, info) {
+  const key = (l07, invoice) => l07 + '|' + invoice;
+  const near = (row, item) => Math.sign(row.amount) === Math.sign(item.base) && Math.abs(gapOf(row.amount, item.base)) <= maxGap &&
+    (row.sheet !== item.sheet || gapOf(row.amount, item.base) !== 0);
+  const about = (from, {sheet, gap}) => (sheet === from.sheet ? '' : ' ở sheet ' + sheet) + (gap ? ', ' + gapText(gap) : '');
   const times = rows.reduce((map, row) => row.id ? map.set(row.id, (map.get(row.id) ?? 0) + 1) : map, new Map());
   const invoices = new Map();
   for (const row of rows) {
     if (row.id && row.l07 && times.get(row.id) === 1 && info.has(row.date) && (!row.ref || row.state === states.manual)) {
-      push(invoices, key(row.l07, dateDigits(row.date) + invoiceText(row.invoice), row.amount), row);
+      push(invoices, key(row.l07, dateDigits(row.date) + invoiceText(row.invoice)), row);
     }
   }
   for (const item of rows) {
     const voucher = !item.id && item.single ? voucherOf(item.token) : null;
-    const same = voucher ? (invoices.get(key(item.l07, voucher.token.slice(3), item.base)) ?? []).filter(row => row.sheet !== item.sheet) : [];
+    const same = voucher ? (invoices.get(key(item.l07, voucher.token.slice(3))) ?? []).filter(row => near(row, item)) : [];
     for (const row of same) {
-      (row.across ??= []).push({sheet: item.sheet, br: item.br, ref: item.ref, refDate: item.refDate, base: item.base, glRow: item.glRow});
-      (item.across ??= []).push({sheet: row.sheet, id: row.id, invoice: row.invoice, date: row.date, student: row.student, amount: row.amount, ref: row.ref ?? ''});
-      if (!row.ref && row.tone === 'orange' && !row.marked) row.state = 'Cùng hóa đơn với ' + row.across.map(other => other.ref + ' ở sheet ' + other.sheet).join(', ');
+      const gap = gapOf(row.amount, item.base);
+      (row.across ??= []).push({sheet: item.sheet, br: item.br, ref: item.ref, refDate: item.refDate, base: item.base, glRow: item.glRow, gap});
+      (item.across ??= []).push({sheet: row.sheet, id: row.id, invoice: row.invoice, date: row.date, student: row.student, amount: row.amount, ref: row.ref ?? '', gap});
+      if (!row.ref && row.tone === 'orange' && !row.marked) row.state = 'Cùng hóa đơn với ' + row.across.map(other => other.ref + about(row, other)).join('; ');
     }
     if (same.length && item.sheet !== pendingSheet) {
-      item.state = item.ref + ' của GL = ' + item.token + ' của CTB, cùng hóa đơn với ' + same.map(row => invoiceText(row.invoice) + ' ở sheet ' + row.sheet).join(', ') + '.';
+      item.state = item.ref + ' của GL = ' + item.token + ' của CTB, cùng hóa đơn với ' + item.across.map(other => invoiceText(other.invoice) + about(item, other)).join('; ') + '.';
     }
   }
 }
@@ -440,7 +451,7 @@ export function reconcile({period, directory, sources, decisions = emptyDecision
         single: repeats.get(entry.id) === 1, state: 'RUN112 dòng ' + entry.no + ' · Chưa xác định Card/Cash/Trans từ diễn giải.'});
     }
   }
-  linkTabs(payments, info);
+  linkInvoices(payments, info);
   prior.sort((a, b) => a.l07.localeCompare(b.l07) || a.date - b.date || a.ref.localeCompare(b.ref));
 
   const warnings = [];

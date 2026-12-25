@@ -1,5 +1,5 @@
 import {clean, dateDigits, dayOf, invoiceText, periodInfo, push, sameAmount, upper, voucherOf} from './domain.mjs';
-import {pendingSheet, sheets, states} from './reconcile.mjs';
+import {pendingSheet, rowNote, sheets, states} from './reconcile.mjs';
 
 const sum = (rows, value) => rows.reduce((total, row) => total + (value(row) || 0), 0);
 export const paymentSheets = Object.freeze([...sheets, pendingSheet]);
@@ -35,10 +35,10 @@ export function checkLines(result) {
     const receiptOnly = !row.id && !row.amount && Boolean(row.ref);
     const difference = (row.amount ?? 0) - (row.base ?? 0) - row.now;
     const status = !result.ready ? 'Chưa đối soát GL' : row.now ? states.now : receiptOnly ? states.alone
-      : row.tone === 'green' && Math.abs(difference) < 0.005 ? states.matched : states.check;
+      : row.gap ? states.offset : row.tone === 'green' && Math.abs(difference) < 0.005 ? states.matched : states.check;
     return {l07: row.l07, center: row.center, status, invoice: row.invoice, date: row.date, buyer: row.student, sheet: row.sheet,
       amount: row.amount ?? null, ref: row.ref, refDate: row.refDate, account: row.account, base: row.base ?? null, now: row.now || null,
-      difference, note: row.state, id: row.id, br: row.br};
+      difference, note: rowNote(row), id: row.id, br: row.br};
   });
   for (const row of result.prior) {
     const voucher = voucherOf(row.token);

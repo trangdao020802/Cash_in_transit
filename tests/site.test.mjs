@@ -189,6 +189,41 @@ test('hóa đơn ở Card và BR ở Trans thì ghép được từ cả hai ph�
   assert.deepEqual(errors, []);
 });
 
+test('BR cùng hóa đơn lệch 1.000 đ thì ghép tay được', {skip, timeout: 60000}, async () => {
+  const digits = row => String(row.day).padStart(2, '0') + '102026' + String(row.number).padStart(8, '0');
+  const bill = web.data.payments.find(row => row.method === 'Payoo POS' && row.day > 7 && web.data.ledger.some(line => line.VN_DESC2 === row.branch.prefix + digits(row)));
+  const ref = web.data.ledger.find(line => line.VN_DESC2 === bill.branch.prefix + digits(bill)).REFERENCE;
+  const rows = web.data.bank.map(([code, received, account, text, amount, ...rest]) => [code, {v: day(received), format: 'date'}, account, text, code === ref ? amount + 1000 : amount, ...rest]);
+  await go('load');
+  const chooser = page.waitForEvent('filechooser');
+  await page.click('[data-action="file"][data-slot="gl"]');
+  await (await chooser).setFiles({name: 'RUN112.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from(await workbook([{name: 'RUN112', rows: glTable(rows)}]))});
+  await settled();
+  await go('receipts');
+  await page.selectOption('[data-input="center"]', bill.branch.center);
+  await page.fill('[data-input="query"]', ref);
+  await page.click('.tab-row button:has-text("Card ·")');
+  const line = page.locator('.payment-table tbody tr').filter({has: page.locator('td:nth-child(6)', {hasText: ref})});
+  assert.match(await line.innerText(), /BR chưa ghép[^]*GL lớn hơn Hub 1\.000 đ/);
+  await line.locator('button').click();
+  assert.match(await page.locator('#detail').innerText(), /GL − Hub[^]*1\.000/);
+  await page.click('#detail [data-action="pair"]');
+  await settled();
+  assert.equal(await line.count(), 1);
+  assert.match(await line.innerText(), new RegExp(digits(bill).slice(8) + '[^]*Ghép tay[^]*GL lớn hơn Hub 1\\.000 đ'));
+  await go('result');
+  assert.match(await page.locator('.kpis').innerText(), /1 khoản ghép tay còn lệch/);
+  await go('receipts');
+  await page.reload();
+  await page.waitForSelector('.payment-table, .empty');
+  await page.fill('[data-input="query"]', ref);
+  await line.locator('button').click();
+  await page.click('#detail [data-action="pair"][data-br=""]');
+  await settled();
+  assert.match(await line.innerText(), /BR chưa ghép/);
+  assert.deepEqual(errors, []);
+});
+
 test('file sai chỉ ra dòng lỗi và không thay dữ liệu đang có', {skip, timeout: 30000}, async () => {
   await go('load');
   const before = await page.locator('[data-slot="pml"] .source-count').innerText();
