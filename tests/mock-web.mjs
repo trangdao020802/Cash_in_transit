@@ -172,7 +172,12 @@ function taxInvoices(request, url, web) {
   const [from, to] = [...decodeURIComponent(url.search).matchAll(/tdlap=[gl]e=(\d\d)\/(\d\d)\/(\d{4})T/g)].map(([, day, month, year]) => year + month + day);
   const all = web.data.invoices.filter(row => row.branch.seller === account && Boolean(row.till) === till && '202610' + pad(row.day) >= from && '202610' + pad(row.day) <= to);
   if (url.searchParams.get('sort') === 'tdlap:asc') all.reverse();
-  const start = Number(url.searchParams.get('state') || 0), size = Number(url.searchParams.get('size'));
+  const start = Number(url.searchParams.get('state') || 0), wanted = Number(url.searchParams.get('size')), size = Math.min(wanted, web.large === 'whole' ? wanted : 50);
+  if (!till) {
+    web.searches.push({at: Date.now(), id: request.headers['request-id'], size: wanted, sort: url.searchParams.get('sort'), next: Boolean(start)});
+    const large = web.searches.filter(search => search.size > 50).length;
+    if (wanted > 50 && (web.large === 'refused' || large > web.patience)) return {status: 400, body: {message: 'Số dòng không hợp lệ'}};
+  }
   const datas = all.slice(start, start + size).map(row => ({khmshdon: 1, khhdon: row.branch.series, shdon: row.number, tthai: 1, ttxly: 5, tdlap: '2026-10-' + pad(row.day - 1 || 1) + (row.day > 1 ? 'T17:00:00Z' : 'T00:00:00Z'),
     nky: '2026-10-' + pad(row.day) + 'T03:00:00Z', nbten: companies[account], nbmst: account, nmtnmua: row.student, tgtcthue: row.amount, tgtthue: 0, tgtttbso: row.amount, secret: 'không gửi ra ngoài'}));
   // A page that repeats a row of the page before it leaves another row out.
@@ -187,7 +192,9 @@ export async function mockWeb(data = dataset(), custom = () => false) {
   const folder = mkdtempSync(join(tmpdir(), 'zhn-mock-'));
   execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-keyout', join(folder, 'key.pem'), '-out', join(folder, 'cert.pem'),
     '-days', '2', '-subj', '/CN=mock'], {stdio: 'ignore'});
-  const requests = [], web = {data, requests, payment: 'address', retail: 'address', signedIn: true, framed: true, captcha: '', slip: false, lag: false};
+  const requests = [], web = {data, requests, payment: 'address', retail: 'address', signedIn: true, framed: true, captcha: '', slip: false, lag: false,
+    // How the tax portal answers a search for more than 50 rows: refused, cut to 50, or whole for the first `patience` times.
+    large: 'refused', patience: Infinity, searches: []};
   const server = createServer({key: readFileSync(join(folder, 'key.pem')), cert: readFileSync(join(folder, 'cert.pem'))}, (request, response) => {
     const url = new URL(request.url, 'https://' + request.headers.host);
     const send = (body, type = 'text/html', status = 200, headers = {}) => { response.writeHead(status, {'content-type': type + '; charset=utf-8', ...headers}); response.end(body); };

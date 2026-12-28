@@ -333,16 +333,50 @@ export function prepareInvoiceTool(from, to) {
 }
 
 // The tool searches the month at least twice, 50 invoices at a time and 5 seconds apart, and
-// shows its list only at the end. This keeps a copy of the answers it gets, so that the pull
-// can end after the first search when that one is already complete.
-export function watchInvoiceTool() {
-  const real = window.fetch, parts = new Map();
-  window.__zhnInvoices = {fetch: real, parts};
-  window.fetch = async (...request) => {
+// shows its list only at the end. This stands between the tool and the portal to save searches:
+// - when a first answer is not the whole list, it asks once for all of it. If the portal agrees,
+//   the tool gets the long answer; if not, the tool goes on 50 at a time as it always does.
+// - with `track` it keeps a copy of the answers, so that the pull can end after the first search
+//   when that one is already complete.
+export function watchInvoiceTool(track) {
+  const real = window.fetch, parts = new Map(), watch = window.__zhnInvoices = {fetch: real, parts, small: false};
+  // Rows per search that the portal has agreed to; 0 until it does.
+  let size = 0;
+  const rest = () => new Promise(done => setTimeout(done, window.__qttHD?.state.traNghi || 5000));
+  const askFor = async (rows, [url, options]) => real.call(window, url.replace(/([?&]size=)\d+/, '$1' + rows), {
+    ...options, headers: {...options.headers, 'request-id': crypto.randomUUID()}, signal: AbortSignal.timeout(60000)
+  });
+  const search = async request => {
+    const first = !new URL(request[0], location.href).searchParams.has('state');
+    if (size) {
+      const long = await askFor(size, request).catch(() => null);
+      // The tool itself handles an ended session and a portal that wants a slower pace.
+      if ([200, 401, 429].includes(long?.status)) return long;
+      size = 0;
+      watch.small = true;
+      await rest();
+    }
     const response = await real.apply(window, request);
+    if (!first || watch.small || response.status !== 200) return response;
+    const {datas, total, state} = await response.clone().json().catch(() => ({}));
+    if (!state || !(total > datas?.length)) return response;
+    await rest();
+    const long = await askFor(total, request).catch(() => null);
+    const rows = long?.status === 200 ? (await long.clone().json().catch(() => null))?.datas?.length : 0;
+    if (rows > datas.length) {
+      size = total;
+      return long;
+    }
+    watch.small = true;
+    return response;
+  };
+  window.fetch = async (...request) => {
+    const sold = new URL(request[0], location.href).pathname === '/api/query/invoices/sold';
+    const response = await (sold ? search(request) : real.apply(window, request));
+    if (!sold || !track) return response;
     try {
-      const {pathname, searchParams} = new URL(request[0], location.href);
-      if (pathname === '/api/query/invoices/sold' && searchParams.get('sort') === 'tdlap:desc' && response.status === 200) {
+      const {searchParams} = new URL(request[0], location.href);
+      if (searchParams.get('sort') === 'tdlap:desc' && response.status === 200) {
         const {datas = [], total, state} = await response.clone().json(), search = searchParams.get('search');
         if (!searchParams.has('state')) parts.set(search, {rows: new Map(), until: /tdlap=le=([\d/]+)/.exec(search)?.[1] ?? ''});
         const part = parts.get(search);
@@ -392,7 +426,7 @@ export function readInvoiceTool(key, to, first, last) {
   }
   if (state.busy) {
     return {busy: true, captcha: open('cap'), relogin: open('relog'), percent: open('scan') ? text('scanpct') : '', slowed: text('scant').includes('giới hạn nhịp'),
-      part: part && {got: part.rows.size, total: part.total, until: part.until}, again: searched};
+      part: part && {got: part.rows.size, total: part.total, until: part.until}, small: window.__zhnInvoices?.small, again: searched};
   }
   if (!state.dkKey) return {error: text('msg') || 'công cụ dừng mà không có kết quả.'};
   if (state.dkKey !== key) return {changed: true};

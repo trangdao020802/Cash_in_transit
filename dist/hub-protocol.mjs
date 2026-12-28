@@ -3,7 +3,7 @@ import {clean, periodInfo, serialOf, upper} from './domain.mjs';
 import {hdColumns} from './sources.mjs';
 
 export const hubChannel = 'zhn-hub/v2';
-export const hubVersion = '2.5.0';
+export const hubVersion = '2.6.0';
 export const hubMatch = 'https://hub24.apollo.vn/*';
 export const hubOrigin = 'https://hub24.apollo.vn:7777';
 export const retailOrigin = 'https://hub24.apollo.vn:3333';
