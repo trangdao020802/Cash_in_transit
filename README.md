@@ -5,7 +5,7 @@ Web đối soát Payment List, RT01 và hóa đơn bán ra với tiền về tr�
 ## Dùng hằng tháng
 
 1. Mở Hub trên một tab, đăng nhập và để tab đó mở. **Nạp dữ liệu**: chọn kỳ, vùng và center, bấm **Lấy Payment List, RT01, CTB**.
-2. Mở trang thuế trên một tab, rồi lấy hóa đơn bán ra cho từng tài khoản. Đăng nhập và gõ captcha trên trang thuế; công cụ **Tải HĐ hàng loạt** tự chạy rồi trả danh sách về web, khoảng 6 giây cho mỗi 50 hóa đơn.
+2. Mở trang thuế trên một tab, rồi lấy hóa đơn bán ra cho từng tài khoản. Đăng nhập và gõ captcha trên trang thuế; công cụ **Tải HĐ hàng loạt** tự chạy rồi trả danh sách về web: khoảng 10 giây nếu trang thuế cho lấy cả danh sách một lần, không thì khoảng 6 giây cho mỗi 50 hóa đơn.
 3. Chọn file RUN112. Web đọc sheet `RUN112`: tiêu đề ở dòng 7, dữ liệu từ dòng 8. Lọc xong không còn dòng nào thì web không nạp, và báo cột cùng giá trị đã loại các dòng đó.
 4. **Dữ liệu gốc**: xem lại các dòng đã nạp của từng nguồn, tìm theo mã, tên, ngày hoặc số tiền. Mã ở cột Contract code của Payment List và Order code của RT01 mở hồ sơ, phiếu trên Hub.
 5. **Ghép BR**: xử lý các dòng cần kiểm tra. Mở một dòng chưa khớp, khung **Cách xử lý** ghi khoản đó đã có và còn thiếu ở đâu (PML hoặc RT01, VNPT, CTB, GL) rồi hướng dẫn từng bước. VNPT ở đây là hóa đơn bán ra lấy từ trang thuế. Hóa đơn và BR khác phương thức (ví dụ Hub ghi Card, BR ghi Trans) hoặc lệch tối đa 1.000 đ không tự ghép; khi cùng center và cùng số hóa đơn theo VN_DESC2, mở một trong hai dòng để ghép tay. Số lệch vẫn nằm trong CHECK. Tab **113 tháng này** gom các hóa đơn của Card, Trans và Cash được đưa vào 113. **Bút toán 113**: nhập số JV rồi tải file.
@@ -27,7 +27,7 @@ Danh mục center (L07, TK 131, ký hiệu hóa đơn, business) của 40 center
 
 ## Tiện ích
 
-Việc lấy dữ liệu từ web cần tiện ích **ZHN · Kết nối Hub** bản 2.5.0. Tải và cài theo hướng dẫn ở trang **Nạp dữ liệu**; ai đang dùng bản cũ phải gỡ và cài lại. Tiện ích đọc trang bằng phiên đăng nhập sẵn có của trình duyệt, không lưu và không gửi mật khẩu.
+Việc lấy dữ liệu từ web cần tiện ích **ZHN · Kết nối Hub** bản 2.6.0. Tải và cài theo hướng dẫn ở trang **Nạp dữ liệu**; ai đang dùng bản cũ phải gỡ và cài lại. Tiện ích đọc trang bằng phiên đăng nhập sẵn có của trình duyệt, không lưu và không gửi mật khẩu.
 
 Tiện ích không tạo tab nào. Báo cáo Hub được mở trong một khung ẩn của tab Hub đang mở, đọc xong thì gỡ khung; trang trên tab đó giữ nguyên. Chưa có tab Hub hoặc phiên đã hết thì web nhắc mở hoặc đăng nhập rồi tự lấy tiếp.
 
@@ -43,6 +43,8 @@ Tiện ích không tạo tab nào. Báo cáo Hub được mở trong một khung
 `integration/hub-extension/tai-hd-hang-loat.js` là nguyên văn công cụ "Tải HĐ hàng loạt" 1.12.0 của [Quản trị tử tế](https://quantritute.com/tools/xu-ly-hoa-don/). Công cụ chỉ gọi trang thuế, nghỉ 5 giây giữa các lần tra và không tự đọc captcha.
 
 Tháng chưa kết thúc thì hóa đơn chỉ được tra đến ngày hôm nay, và web nhắc lấy lại khi hết tháng.
+
+Công cụ hỏi trang thuế 50 hóa đơn mỗi lần. Khi câu trả lời đầu chưa đủ, tiện ích hỏi thêm một lần với số dòng bằng tổng trang thuế báo rồi đưa kết quả cho công cụ. Trang thuế từ chối hoặc vẫn trả 50 dòng thì công cụ lấy tiếp từng 50 dòng như cũ, và dòng tiến độ trên web ghi rõ điều đó. Trang thuế thật có cho lấy quá 50 dòng hay không thì chưa kiểm được. Lần hỏi thêm cũng giữ đúng nhịp nghỉ của công cụ. Hóa đơn máy tính tiền không áp dụng cách này.
 
 Công cụ luôn quét cả tháng ít nhất hai lượt. Tiện ích giữ bản sao kết quả của lượt đầu và dừng công cụ ngay khi lượt đó đã đủ: mỗi đoạn ngày có đúng số hóa đơn trang thuế báo, không trùng, và số hóa đơn của từng ký hiệu liên tục. Chưa đủ thì công cụ quét đối chiếu như bình thường. Hóa đơn máy tính tiền (ký hiệu dạng `C26M…`, phải gõ captcha cho từng trang) chỉ được tra khi danh mục center có ký hiệu loại này.
 

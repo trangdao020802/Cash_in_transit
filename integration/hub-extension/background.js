@@ -481,7 +481,7 @@ async function readInvoices(run) {
   // Returns null when the page was reloaded under the tool.
   const scan = async () => {
     await act(closeInvoiceTool);
-    if (!job.register) await act(watchInvoiceTool);
+    await act(watchInvoiceTool, [!job.register]);
     try {
       await chrome.scripting.executeScript({target: {tabId}, world: 'MAIN', files: ['tai-hd-hang-loat.js']});
     } catch {
@@ -504,7 +504,7 @@ async function readInvoices(run) {
         const {part} = data;
         run.text = data.slowed ? 'Trang thuế đang giới hạn nhịp tra, công cụ chờ 15 giây rồi chạy tiếp'
           : data.again ? 'Số hóa đơn chưa khớp, công cụ đang quét đối chiếu'
-          : part ? 'Đang lấy hóa đơn đến ' + part.until + ' · ' + part.got + '/' + (part.total ?? '?')
+          : part ? 'Đang lấy hóa đơn đến ' + part.until + ' · ' + part.got + '/' + (part.total ?? '?') + (data.small ? ' · trang thuế chỉ cho 50 dòng mỗi lần' : '')
           : 'Công cụ đang quét hóa đơn bán ra' + (data.percent ? ' · ' + data.percent : '');
       }
       if (Date.now() > deadline) throw Error('Công cụ Tải HĐ hàng loạt chạy quá 45 phút chưa xong. Bấm lấy lại sau.');

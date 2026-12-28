@@ -353,7 +353,8 @@ test('hóa đơn bán ra lấy bằng công cụ Tải HĐ hàng loạt, lần l
   await page.close();
 });
 
-test('hóa đơn bán ra chỉ tra một lượt khi đã đủ số, thiếu thì mới quét đối chiếu', {skip, timeout: 80000}, async () => {
+// Signs in to the tax portal with enough invoices for several pages, and pulls them at the given pace.
+async function manyInvoices(work) {
   const page = await openSite(), before = web.data.invoices, seller = '0101000001';
   const portal = context.pages().find(tab => tab.url().includes('hoadondientu')) ?? await context.newPage();
   await portal.goto('https://hoadondientu.gdt.gov.vn/');
@@ -363,26 +364,40 @@ test('hóa đơn bán ra chỉ tra một lượt khi đã đủ số, thiếu th
   await portal.locator('#out').waitFor();
   const list = before.map(({till, ...row}) => row), last = list.filter(row => row.branch.center === 'HN5.NVL').at(-1);
   for (let extra = 1; extra <= 130; extra++) list.push({...last, number: last.number + extra, day: 1 + extra % 28});
-  const run = async gap => {
-    web.requests.length = 0;
-    const result = pull(page, {source: 'hd', period: '2026-10'});
+  const run = async (gap, job) => {
+    web.requests.length = web.searches.length = 0;
+    const result = pull(page, {source: 'hd', period: '2026-10', ...job});
     await portal.waitForFunction(gap => window.__qttHD && (window.__qttHD.state.traNghi = gap), gap, {timeout: 20000});
     const {type, message, rows, events} = await result;
     assert.equal(type, 'done', message);
     assert.equal(await portal.locator('#qtt-hd-host').count(), 0);
     assert.equal(await portal.evaluate(() => /native code/.test(window.fetch)), true);
     const sorts = web.requests.map(url => new URL(url)).filter(url => url.pathname.endsWith('/invoices/sold')).map(url => url.pathname + ' ' + url.searchParams.get('sort'));
-    return {numbers: rows.map(row => row[2] + ' ' + row[3]).sort(), sorts, texts: events.map(event => event.text ?? '').join('\n')};
+    return {numbers: rows.map(row => row[2] + ' ' + row[3]).sort(), sorts, searches: [...web.searches], texts: events.map(event => event.text ?? '').join('\n')};
   };
   const wanted = () => web.data.invoices.filter(row => row.branch.seller === seller).map(row => row.branch.series + ' ' + row.number).sort();
   try {
+    web.data.invoices = list;
+    await work({run, wanted, list});
+  } finally {
+    Object.assign(web, {captcha: '', slip: false, large: 'refused', patience: Infinity});
+    web.data.invoices = before;
+  }
+  await page.close();
+}
+
+test('hóa đơn bán ra chỉ tra một lượt khi đã đủ số, thiếu thì mới quét đối chiếu', {skip, timeout: 80000}, async () => {
+  await manyInvoices(async ({run, wanted, list}) => {
     // Cash-register invoices would need a captcha here, so asking for them would stall the pull.
     web.captcha = 'ab12';
-    web.data.invoices = list;
     const quick = await run(1500);
     assert.deepEqual(quick.numbers, wanted());
     assert.deepEqual([...new Set(quick.sorts)], ['/api/query/invoices/sold tdlap:desc']);
-    assert.ok(quick.sorts.length >= 4 && quick.sorts.length <= 5, String(quick.sorts.length));
+    // Asking for the whole list costs one search, and only once when the portal refuses it.
+    const small = quick.searches.filter(({size}) => size === 50).length;
+    assert.ok(small >= 4 && small <= 5, String(small));
+    assert.equal(quick.searches.length, small + 1);
+    assert.match(quick.texts, /trang thuế chỉ cho 50 dòng mỗi lần/);
     assert.match(quick.texts, /Đang lấy hóa đơn đến \d\d\/10\/2026 · \d+\/\d+/);
 
     web.slip = true;
@@ -395,11 +410,51 @@ test('hóa đơn bán ra chỉ tra một lượt khi đã đủ số, thiếu th
     const gap = await run(20);
     assert.deepEqual(gap.numbers, wanted());
     assert.ok(gap.sorts.some(sort => sort.endsWith('tdlap:asc')));
-  } finally {
-    Object.assign(web, {captcha: '', slip: false});
-    web.data.invoices = before;
-  }
-  await page.close();
+  });
+});
+
+test('trang thuế cho lấy nhiều dòng thì mỗi đoạn ngày chỉ cần một lần gọi', {skip, timeout: 60000}, async () => {
+  await manyInvoices(async ({run, wanted}) => {
+    web.large = 'whole';
+    const {numbers, searches, texts} = await run(1500);
+    assert.deepEqual(numbers, wanted());
+    assert.equal(searches[0].size, 50);
+    assert.ok(searches.slice(1).every(({size, sort}) => size > 50 && sort === 'tdlap:desc'), JSON.stringify(searches));
+    assert.ok(searches.length <= 4, String(searches.length));
+    assert.doesNotMatch(texts, /50 dòng/);
+    // The searches the extension adds keep the tool's pace, and none of them repeats a request id.
+    const waits = searches.slice(1).map(({at}, index) => at - searches[index].at);
+    assert.ok(waits.every(wait => wait >= 1450), waits.join());
+    assert.equal(new Set(searches.map(({id}) => id)).size, searches.length);
+  });
+});
+
+test('trang thuế cắt còn 50 dòng, hoặc đổi ý giữa chừng, thì vẫn lấy đủ hóa đơn', {skip, timeout: 60000}, async () => {
+  await manyInvoices(async ({run, wanted}) => {
+    web.large = 'cut';
+    const cut = await run(1500);
+    assert.deepEqual(cut.numbers, wanted());
+    assert.equal(cut.searches.filter(({size}) => size > 50).length, 1);
+    assert.ok(cut.searches.every(({sort}) => sort === 'tdlap:desc'));
+
+    Object.assign(web, {large: 'whole', patience: 1});
+    const changed = await run(1500);
+    assert.deepEqual(changed.numbers, wanted());
+    assert.equal(changed.searches.filter(({size}) => size > 50).length, 2);
+    assert.ok(changed.searches.every(({sort}) => sort === 'tdlap:desc'));
+  });
+});
+
+test('có hóa đơn máy tính tiền thì vẫn lấy cả danh sách hóa đơn điện tử một lần', {skip, timeout: 60000}, async () => {
+  await manyInvoices(async ({run, wanted, list}) => {
+    web.large = 'whole';
+    web.data.invoices = list.map((row, index) => index % 10 ? row : {...row, till: true});
+    const {numbers, searches} = await run(20, {register: true});
+    assert.deepEqual(numbers, wanted());
+    // The tool still compares two searches when cash-register invoices are included.
+    assert.ok(searches.some(({sort}) => sort === 'tdlap:asc'));
+    assert.equal(searches.filter(({size}) => size === 50).length, 1);
+  });
 });
 
 test('hóa đơn của tháng đang chạy chỉ tra đến hôm nay', {skip, timeout: 60000}, async () => {
