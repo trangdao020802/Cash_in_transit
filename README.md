@@ -15,6 +15,15 @@ Trên máy tính, mỗi trang vừa đúng một màn hình: phần đầu trang
 
 Danh mục center (L07, TK 131, ký hiệu hóa đơn, business) của 40 center đã ghi sẵn trong `dist/center-directory.mjs`, không cần nạp. Khi danh mục đổi, bấm **Cập nhật từ file** ở trang **Nạp dữ liệu** và chọn file Center (các cột `center`, `l07`, `ký hiệu hóa đơn`, `tk 131`, `business`) hoặc workbook, hoặc sửa ở trang **Center**; trình duyệt nhớ phần đã sửa. Mọi nguồn lấy từ web cũng nhận file xuất tay.
 
+## Nhắc nộp tiền mặt trễ
+
+Mỗi center nộp tiền mặt vào một hoặc nhiều thứ cố định trong tuần. Lịch này không ghi trong mã nguồn vì repository công khai: bấm **Cập nhật từ file** ở trang **Nạp dữ liệu** và chọn file có hai cột `Centre code (GCM)` và `Ngày kiểm tiền/Cash count Date` (ví dụ `Thứ 3 và thứ 6, weekly`), hoặc ghi ở cột **Thứ nộp tiền mặt** của trang **Center**. Trình duyệt nhớ lịch; không đưa lịch thật vào `dist/`, `tests/` hay tài liệu.
+
+- Ngày nộp gần nhất = `TODAY() - MOD(WEEKDAY(TODAY()) - thứ; 7)`. Center nộp nhiều ngày một tuần thì lấy ngày gần hơn.
+- Hóa đơn Cash chưa có BR và có ngày trước ngày nộp gần nhất chuyển sang **Cần xử lý**, không tự vào 113. Khung **Cách xử lý** ghi ngày nộp gần nhất và số ngày trễ, tính từ ngày nộp gần nhất đến hôm nay. Bấm **Đưa vào 113 tháng này** nếu vẫn cần ghi nhận.
+- Mở lại kỳ đã qua thì ngày nộp gần nhất dừng ở ngày cuối kỳ, để số 113 không đổi theo ngày mở.
+- Chỉ nhắc khi đã nạp RUN112 và CTB. Web không đọc sao kê, nên khoản bị nhắc có thể đã nộp mà BR chưa lên GL hoặc CTB.
+
 ## Nguồn
 
 | Nguồn | Nơi lấy |
@@ -66,6 +75,7 @@ Web dùng Aptos Narrow có sẵn trên máy; font này của Microsoft nên khô
 | `sources.mjs`, `workbook.mjs` | Đọc và kiểm tra từng nguồn |
 | `raw-data.mjs` | Bảng của trang Dữ liệu gốc |
 | `retail.mjs`, `guide.mjs` | Phiếu RT01 cần xử lý; nơi có, nơi thiếu dữ liệu và các bước xử lý |
+| `cash-days.mjs` | Lịch nộp tiền mặt: đọc file lịch, tính ngày nộp gần nhất |
 | `reconcile.mjs`, `reports.mjs` | Ghép BR, 113; CHECK, TOTAL_PUB, bút toán |
 | `export-files.mjs`, `xlsx-export.mjs` | Lập file Excel |
 | `centers.mjs`, `center-directory.mjs` | Center của từng vùng; L07, TK 131, ký hiệu và business của từng center |

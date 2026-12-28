@@ -361,6 +361,40 @@ test('hóa đơn chưa khớp và BR chưa ghép ghi rõ thiếu dữ liệu ở
   await page.selectOption('[data-input="filter"]', 'all');
 });
 
+test('nạp lịch nộp tiền mặt thì hóa đơn Cash quá hạn vào Cần xử lý, sửa được ở trang Center', {skip, timeout: 60000}, async () => {
+  // Made-up days for the stand-in centers, not the real schedule.
+  const table = [['Centre code', 'Centre code (GCM)', 'Ngày kiểm tiền/Cash count Date'], ...branches.map(({l07, center}) => [l07, center, 'Thứ 2, weekly'])];
+  await go('load');
+  assert.match(await page.locator('.book').innerText(), /chưa có lịch nộp tiền mặt/);
+  const chooser = page.waitForEvent('filechooser');
+  await page.click('[data-action="workbook"]');
+  await (await chooser).setFiles({name: 'Lich.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from(await workbook([{name: 'Sheet1', rows: table}]))});
+  await page.waitForFunction(count => document.querySelector('.book').innerText.includes('lịch nộp tiền mặt của ' + count + ' center'), branches.length);
+  await settled();
+  await go('receipts');
+  await page.fill('[data-input="query"]', '');
+  await page.click('[data-action="sheet"][data-value="Cash"]');
+  await page.selectOption('[data-input="filter"]', 'review');
+  const late = page.locator('.payment-table tbody tr').filter({hasText: 'Nộp tiền mặt trễ'});
+  assert.ok(await late.count() > 0);
+  assert.match(await late.first().innerText(), /Cần xử lý/);
+  await late.first().locator('[data-action="row"]').click();
+  assert.match(await page.locator('.drawer .guide').innerText(), /thứ 2 hằng tuần[\s\S]*là 26\/10\/2026, đã trễ \d+ ngày[\s\S]*Hỏi center đã nộp[\s\S]*hạn nộp 26\/10\/2026/);
+  await page.click('.drawer [data-close]');
+
+  await go('centers');
+  const field = page.locator('[data-code="' + branches[0].center + '"][data-field="cashDays"]');
+  assert.equal(await field.inputValue(), '2');
+  await field.fill('9');
+  await field.press('Tab');
+  await page.waitForFunction(() => /từ 2 đến 7/.test(document.querySelector('#status').textContent));
+  await settled();
+  await field.fill('thứ 3 và thứ 6');
+  await field.press('Tab');
+  await page.waitForFunction(code => document.querySelector('[data-code="' + code + '"][data-field="cashDays"]').value === '3, 6', branches[0].center);
+  assert.deepEqual(errors, []);
+});
+
 test('file sai chỉ ra dòng lỗi và không thay dữ liệu đang có', {skip, timeout: 30000}, async () => {
   await go('load');
   const before = await page.locator('[data-slot="pml"] .source-count').innerText();

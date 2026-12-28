@@ -30,7 +30,7 @@ export const glSheets = rows => sheet('RUN112', glTable(rows));
 export const ctbRow = (ref, token, l07 = 'HN0005.NVL', side = 'C', date = 5102026) => [ref, date, token, side, l07, 'AHN'];
 export const ctbSheets = rows => sheet('CTB', [['REFERENCE', 'T_DATE', 'VN_DESC2', 'D_C', 'L07', 'L10'], ...rows]);
 
-export const read = (kind, sheets) => readSource(kind, sheets, period, kind);
-export const sources = ({pml = [], retail = [], hd = [], gl, ctb}) => ({
-  pml: read('pml', pmlSheets(pml)), retail: read('retail', retailSheets(retail)), hd: read('hd', hdSheets(hd)),
-  ...(gl ? {gl: read('gl', glSheets(gl))} : {}), ...(ctb ? {ctb: read('ctb', ctbSheets(ctb))} : {})});
+export const read = (kind, sheets, at = period) => readSource(kind, sheets, at, kind);
+export const sources = ({pml = [], retail = [], hd = [], gl, ctb}, at = period) => ({
+  pml: read('pml', pmlSheets(pml), at), retail: read('retail', retailSheets(retail), at), hd: read('hd', hdSheets(hd), at),
+  ...(gl ? {gl: read('gl', glSheets(gl), at)} : {}), ...(ctb ? {ctb: read('ctb', ctbSheets(ctb), at)} : {})});

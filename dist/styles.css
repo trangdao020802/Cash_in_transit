@@ -340,7 +340,7 @@ input[type="number"], input[type="text"] { min-height: 33px; padding: 5px 8px; c
 .raw-table a, .detail-grid a { color: var(--blue-ink); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
 #raw-list .control-note { margin: 0; border-inline: 0; border-radius: 0; }
 .tool-note { color: var(--muted); font-size: 12px; }
-.center-table { min-width: 960px; }
+.center-table { min-width: 1080px; }
 .center-table td { padding: 8px; }
 .center-table input { width: 100%; min-width: 96px; border-color: transparent; background: transparent; }
 .center-table input:hover, .center-table input:focus { border-color: var(--line-strong); background: #fffcf6; }

@@ -1,3 +1,4 @@
+import {daysText} from './cash-days.mjs';
 import {dateText, invoiceText} from './domain.mjs';
 
 const vnd = value => value.toLocaleString('vi-VN') + ' đ';
@@ -62,6 +63,16 @@ function ledgerSteps(row) {
   return steps;
 }
 
+const lateSummary = ({due, days, on, closed}) => ' Center nộp tiền mặt ' + daysText(on) + ' hằng tuần, ngày nộp ' + (closed ? 'cuối trong kỳ' : 'gần nhất') + ' là ' +
+  (days ? dateText(due) + ', đã trễ ' + days + ' ngày.' : 'hôm nay, ' + dateText(due) + '.');
+
+// The web sees receipts, not the cash itself: a late row may be handed in already and only lack its BR.
+function lateSteps({center, invoice, date, amount, late: {due, days}, now}) {
+  return [say('Hỏi center đã nộp khoản tiền mặt này chưa, nộp ngày nào.', {copy: [center, invoiceText(invoice), dateText(date), vnd(amount), 'hạn nộp ' + dateText(due), ...days ? ['trễ ' + days + ' ngày'] : []].join(' · ')}),
+    say('Đã nộp: nhờ người làm doanh thu đẩy BR lên GL và CTB, rồi nạp lại hai nguồn này.'),
+    say('Chưa nộp: nhắc center nộp ngay. ' + (now ? 'Khoản này đang ở 113 vì bạn đã đưa vào.' : 'Cần ghi nhận trong kỳ này thì bấm Đưa vào 113 tháng này.'))];
+}
+
 function invoiceGuide(row) {
   const {trace, invoice, now} = row, {from, hd, refs} = trace;
   if (!(invoice > 0)) {
@@ -69,7 +80,7 @@ function invoiceGuide(row) {
       say('Mở phiếu trên Hub để xem hóa đơn đã phát hành chưa.', {paper: true}), say('Chưa có số hóa đơn thì gửi link phiếu cho center nhờ IT fix INV.'), say('Có số hóa đơn rồi thì lấy lại ' + (from === 'PML' ? 'Payment List' : from) + '.')]};
   }
   const places = invoicePlaces(row), missing = names(places, false), steps = [];
-  const summary = 'Hóa đơn ' + invoiceText(invoice) + ' đã có trên ' + list(names(places, true)) + (missing.length ? ', nhưng chưa có trên ' + list(missing) + '.' : ', nhưng số liệu chưa khớp nhau.');
+  const summary = 'Hóa đơn ' + invoiceText(invoice) + ' đã có trên ' + list(names(places, true)) + (missing.length ? ', nhưng chưa có trên ' + list(missing) + '.' : ', nhưng số liệu chưa khớp nhau.') + (row.late ? lateSummary(row.late) : '');
   if (hd === null) steps.push(say('VNPT chưa có hóa đơn này: kiểm tra đã lấy hóa đơn bán ra của cả hai tài khoản chưa, rồi hỏi center hóa đơn đã phát hành chưa.'));
   if (!refs) steps.push(say('Lấy CTB ở trang Nạp dữ liệu để nối hóa đơn với BR.'));
   else if (refs.length) steps.push(...ledgerSteps(row));
@@ -79,8 +90,9 @@ function invoiceGuide(row) {
       steps.push(say('GL có ' + row.choices + ' BR cùng số tiền chưa ghép. So ngày và nội dung chuyển khoản với hóa đơn này, đúng khoản thì bấm Ghép ở bảng bên dưới.'),
         say('Nhờ người làm doanh thu điền số hóa đơn vào VN_DESC2 của BR đó trên CTB.'));
     }
-    if (row.state.startsWith('Nghi xuất bù')) steps.push(say('Hỏi center hóa đơn này có xuất bù cho tiền đã về tháng trước không.'));
-    steps.push(askBank, say('Đã về bank: nhờ người làm doanh thu đẩy BR lên GL và CTB, rồi nạp lại hai nguồn này.'),
+    if (row.state.includes('Nghi xuất bù')) steps.push(say('Hỏi center hóa đơn này có xuất bù cho tiền đã về tháng trước không.'));
+    if (row.late) steps.push(...lateSteps(row));
+    else steps.push(askBank, say('Đã về bank: nhờ người làm doanh thu đẩy BR lên GL và CTB, rồi nạp lại hai nguồn này.'),
       say(now ? 'Chưa về bank: giữ khoản này ở 113, kiểm tra lại ở kỳ sau.' : 'Chưa về bank: bấm Đưa vào 113 tháng này.'));
   }
   return {summary, places, steps};

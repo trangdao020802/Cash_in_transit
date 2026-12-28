@@ -1,6 +1,7 @@
 import {
   cents, clean, dateDigits, dateText, dayOf, invoiceBelongs, invoiceText, periodInfo, push, sameAmount, upper, voucherOf, words
 } from './domain.mjs';
+import {lastCashDay, parseDays} from './cash-days.mjs';
 import {counted, openOrders, otherProducts, retailWay, saleOf} from './retail.mjs';
 
 export const sheets = Object.freeze(['Card', 'Trans', 'Cash']);
@@ -445,9 +446,33 @@ function linkInvoices(rows, info) {
   }
 }
 
+export const lateText = ({days}) => days ? 'Nộp tiền mặt trễ ' + days + ' ngày' : 'Đến ngày nộp tiền mặt';
+
+// Cash invoices dated before the center's last deposit day should have a receipt by now. Those without one need
+// someone to act, so they leave 113 unless the user puts them there. A past period is judged as of its last day:
+// its 113 must not change with the day it is opened. Returns the centers whose schedule is not known.
+function flagLateCash(rows, centers, info, today) {
+  const schedule = new Map(centers.map(center => [center.code, parseDays(center.cashDays)])), unknown = new Set();
+  for (const row of rows) {
+    if (!row.id || !row.l07 || row.sheet !== 'Cash' || row.ref || row.across || row.amount <= 0 || row.trace?.refs?.length !== 0) continue;
+    const on = schedule.get(row.center);
+    if (!on.length) {
+      unknown.add(row.center);
+      continue;
+    }
+    const due = lastCashDay(on, Math.min(today, info.end - 1));
+    if (dayOf(row.date) >= due) continue;
+    row.late = {due, days: dayOf(today) - due, on, closed: today >= info.end};
+    if (row.marked && row.now) continue;
+    row.state = [lateText(row.late), ...[states.now, states.check].includes(row.state) ? [] : [row.state]].join(' · ');
+    Object.assign(row, {tone: 'orange', now: 0});
+  }
+  return [...unknown];
+}
+
 export const emptyDecisions = () => ({pairs: {}, moved: [], marks: {}, earlyDays: 3});
 
-export function reconcile({period, directory, sources, decisions = emptyDecisions()}) {
+export function reconcile({period, directory, sources, decisions = emptyDecisions(), today}) {
   const info = periodInfo(period);
   const pml = sources.pml?.rows ?? [], retail = sources.retail?.rows ?? [], hd = sources.hd?.rows ?? [], ctb = sources.ctb?.rows ?? [];
   if (!pml.length) throw Error('Nạp Payment List trước khi đối soát.');
@@ -483,6 +508,8 @@ export function reconcile({period, directory, sources, decisions = emptyDecision
     }
   }
   linkInvoices(payments, info);
+  // Without both RUN112 and CTB nobody can say that a receipt is missing.
+  const unscheduled = options.ready && books.linked && today ? flagLateCash(payments, centers, info, today) : [];
   prior.sort((a, b) => a.l07.localeCompare(b.l07) || a.date - b.date || a.ref.localeCompare(b.ref));
 
   const warnings = [];
@@ -495,6 +522,7 @@ export function reconcile({period, directory, sources, decisions = emptyDecision
   if (sources.hd && !reports.some(report => report.invoiceCount)) warnings.push('Hóa đơn bán ra chưa có dòng nào khớp ký hiệu của các center.');
   if (sources.gl && !sources.ctb) warnings.push('Chưa có CTB nên chưa nối được BR với số hóa đơn.');
   else if (sources.gl && !books.linked) warnings.push('CTB chưa có BR nào mang VN_DESC2 của kỳ ' + info.label + '.');
+  if (unscheduled.length) warnings.push('Chưa có lịch nộp tiền mặt của ' + unscheduled.join(', ') + ' nên web không nhắc nộp trễ. Bổ sung ở trang Center hoặc bằng Cập nhật từ file.');
   for (const center of centers) {
     const missing = missingFields(center).filter(label => label !== 'ký hiệu hóa đơn' || sources.hd);
     if (missing.length) warnings.push(center.code + ' thiếu ' + missing.join(', ') + '.');

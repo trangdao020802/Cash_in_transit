@@ -245,7 +245,7 @@ function setup() {
 }
 
 function renderLoad() {
-  const {settings, period, directory, result} = ui.view, info = periodInfo(period), locked = Boolean(hub.job) || Boolean(ui.busy);
+  const {settings, period, directory, result} = ui.view, info = periodInfo(period), scheduled = directory.filter(center => center.cashDays).length, locked = Boolean(hub.job) || Boolean(ui.busy);
   const ready = hub.version && !hub.old;
   return heading('Nạp dữ liệu', 'Chọn kỳ, vùng và center, rồi lấy dữ liệu từ web. RUN112 nạp bằng file.', result ? '<a class="button primary" href="#result">Xem kết quả</a>' : '') +
     (ui.view.stored ? '' : notes(['Trình duyệt không cho lưu dữ liệu. Tải lại trang sẽ phải nạp lại từ đầu.'])) + (ui.view.problem ? notes([ui.view.problem]) : '') +
@@ -254,8 +254,8 @@ function renderLoad() {
     '<div class="field"><span>Center</span>' + centerPicker() + '</div><div class="field"><span>Ngày</span><span class="scope-dates">' + dateText(info.start) + ' – ' + dateText(info.end - 1) + '</span></div></div>' +
     button('Lấy Payment List, RT01, CTB', 'pull-all', {tone: 'primary', glyph: 'sync', disabled: locked || !ready || !settings.centers.length}) + '</section>' + (ready ? '' : setup()) +
     '<section class="panel fill source-lines" aria-label="Nguồn dữ liệu">' + Object.keys(slots).map(sourceRow).join('') + '</section>' +
-    '<section class="panel load-tools"><div class="book"><strong>Danh mục center</strong><span title="Chọn file Center hoặc workbook Tiền đang chuyển">Web đã ghi nhớ mã và tài khoản của ' + directory.length +
-    ' center, chỉ chọn file khi danh mục đổi.</span>' + button('Cập nhật từ file', 'workbook', {glyph: 'upload', disabled: locked}) + '</div>' + (ready ? setup() : '') +
+    '<section class="panel load-tools"><div class="book"><strong>Danh mục center</strong><span title="Chọn file Center, file lịch nộp tiền mặt hoặc workbook Tiền đang chuyển">Web đã ghi nhớ mã và tài khoản của ' + directory.length +
+    ' center, ' + (scheduled ? 'lịch nộp tiền mặt của ' + scheduled + ' center' : 'chưa có lịch nộp tiền mặt') + '. Chỉ chọn file khi danh mục hoặc lịch đổi.</span>' + button('Cập nhật từ file', 'workbook', {glyph: 'upload', disabled: locked}) + '</div>' + (ready ? setup() : '') +
     (Object.keys(ui.view.slots).length ? button('Xóa dữ liệu kỳ ' + info.label, 'clear', {tone: 'ghost', disabled: locked}) : '') + '</section>';
 }
 
@@ -341,7 +341,7 @@ function paymentRows() {
 }
 const stateText = row => row.tone !== 'green' ? [row.state, row.tone === 'orange' ? whereText(row) : ''].filter(Boolean).join(' · ') : row.auto ? 'Cặp cùng tiền duy nhất' : row.state === 'Khớp thủ công' ? 'Bạn đã chọn' + (row.receiptSheet ? ' · BR ở tab ' + row.receiptSheet : '') + (row.gap ? ' · ' + gapText(row.gap) : '') : 'Theo VN_DESC2 trên CTB';
 const choiceText = row => !row.id && row.across ? 'Chọn hóa đơn' : !row.ref && (row.choices || row.across) ? 'Chọn BR' : 'Mở';
-const toneOf = row => row.tone === 'green' ? pill('green', row.auto ? 'Tự ghép' : row.state === 'Khớp thủ công' ? 'Ghép tay' : 'Khớp') : row.tone === 'yellow' ? pill('amber', '113') : row.tone === 'orange' ? pill('red', row.id || row.amount || row.items ? 'Cần kiểm tra' : 'BR chưa ghép') : pill('neutral', 'Chưa có GL');
+const toneOf = row => row.tone === 'green' ? pill('green', row.auto ? 'Tự ghép' : row.state === 'Khớp thủ công' ? 'Ghép tay' : 'Khớp') : row.tone === 'yellow' ? pill('amber', '113') : row.tone === 'orange' ? pill('red', row.late ? 'Cần xử lý' : row.id || row.amount || row.items ? 'Cần kiểm tra' : 'BR chưa ghép') : pill('neutral', 'Chưa có GL');
 
 function paymentTable() {
   const rows = paymentRows(), size = 50;
@@ -457,7 +457,7 @@ function renderJournal() {
 }
 
 /* Center page */
-const centerFields = [['l07', 'L07'], ['account', 'TK 131'], ['series', 'Ký hiệu hóa đơn'], ['prefix', 'Mã VN_DESC2'], ['business', 'Business'], ['alias', 'Mã khác trên Hub']];
+const centerFields = [['l07', 'L07'], ['account', 'TK 131'], ['series', 'Ký hiệu hóa đơn'], ['prefix', 'Mã VN_DESC2'], ['business', 'Business'], ['alias', 'Mã khác trên Hub'], ['cashDays', 'Thứ nộp tiền mặt']];
 function centerTable() {
   const {directory, result} = ui.view, known = new Map(directory.map(item => [item.code, item]));
   const present = new Set(result?.centers.map(center => center.code));

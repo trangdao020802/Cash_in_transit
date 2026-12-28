@@ -1,6 +1,7 @@
+import {assignCashDays, parseDays, readCashDays} from './cash-days.mjs';
 import {builtDirectory, directoryVersion} from './center-directory.mjs';
-import {regions} from './centers.mjs';
-import {clean, monthLabel, periodInfo, upper, words} from './domain.mjs';
+import {centerIds, regions} from './centers.mjs';
+import {clean, monthLabel, periodInfo, serialOf, upper, words} from './domain.mjs';
 import {centerBundle, journalWorkbook, periodWorkbook} from './export-files.mjs';
 import {voidStates} from './hub-protocol.mjs';
 import {centerTotals, carryList, checkSummary, defaultVoucher, journal, settleCarried, totalPub} from './reports.mjs';
@@ -10,7 +11,7 @@ import {mergeInvoices, readDirectory, readSource, sourceLabel} from './sources.m
 import {readSheets} from './workbook.mjs';
 
 const slots = {pml: 'pml', retail: 'retail', ctb: 'ctb', gl: 'gl', hd1: 'hd', hd2: 'hd'};
-const fields = ['series', 'account', 'l07', 'prefix', 'alias', 'business'];
+const fields = ['series', 'account', 'l07', 'prefix', 'alias', 'business', 'cashDays'];
 const now = new Date();
 const today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
 const blank = period => ({period, slots: {}, decisions: emptyDecisions(), vouchers: {}});
@@ -81,11 +82,13 @@ const currentSources = () => {
 
 // Runs the workbook's rules on whatever is loaded and keeps what later periods need.
 async function compute() {
+  const at = new Date();
   result = null;
   problem = '';
   if (!space.slots.pml) return;
   try {
-    result = reconcile({period: space.period, directory, sources: currentSources(), decisions: space.decisions});
+    result = reconcile({period: space.period, directory, sources: currentSources(), decisions: space.decisions,
+      today: serialOf(at.getFullYear(), at.getMonth() + 1, at.getDate())});
   } catch (error) {
     problem = error.message;
     return;
@@ -177,6 +180,12 @@ function put(slot, sheets, details, links = {}) {
   space.slots[slot] = {source, meta, links};
 }
 
+function centerEntry(code) {
+  let entry = directory.find(item => item.code === code);
+  if (!entry) directory.push(entry = {code, series: '', account: '', l07: '', prefix: '', alias: '', business: ''});
+  return entry;
+}
+
 function mergeDirectory(entries) {
   for (const entry of entries) {
     const known = directory.find(item => upper(item.code) === upper(entry.code));
@@ -196,11 +205,28 @@ async function rememberCenters() {
   await save({directory, directoryVersion});
 }
 
-// The accounting workbook supplies the center list and any source sheet of this period.
+// Keeps the weekly cash schedule in this browser. A center of the Hub that is not in the list yet is added to hold it.
+function mergeCashDays(rows) {
+  const {found, unknown} = assignCashDays(rows, directory, Object.keys(centerIds));
+  for (const [code, cashDays] of found) centerEntry(code).cashDays = cashDays;
+  return 'Đã ghi lịch nộp tiền mặt của ' + found.size + ' center.' + (unknown.length ? ' Không nhận ra mã ' + unknown.join(', ') + '.' : '');
+}
+
+// The accounting workbook supplies the center list and any source sheet of this period. A file may hold only the cash schedule.
 async function importWorkbook(file, progress) {
-  const sheets = await readSheets(file, progress);
-  const centers = readDirectory(sheets);
+  const sheets = await readSheets(file, progress), schedule = readCashDays(sheets);
+  let centers = [];
+  try {
+    centers = readDirectory(sheets);
+  } catch (error) {
+    if (!schedule.length) throw error;
+  }
   mergeDirectory(centers);
+  const noted = schedule.length ? mergeCashDays(schedule) : '';
+  if (!centers.length) {
+    await save({directory});
+    return noted;
+  }
   const filled = [], skipped = [];
   for (const [slot, kind] of Object.entries(slots)) {
     if (slot === 'hd2' || space.slots[slot] || (slot === 'hd1' && space.slots.hd2)) continue;
@@ -213,7 +239,7 @@ async function importWorkbook(file, progress) {
   }
   await save({directory});
   return 'Đã cập nhật ' + centers.length + ' center' + (filled.length ? ' và nạp ' + filled.join(', ') + ' của kỳ này từ file.' : '.') +
-    (filled.length && skipped.length ? ' Chưa có: ' + skipped.join(', ') + '.' : '');
+    (filled.length && skipped.length ? ' Chưa có: ' + skipped.join(', ') + '.' : '') + (noted && ' ' + noted);
 }
 
 function invoiceRow(id) {
@@ -278,9 +304,9 @@ const actions = {
   },
   async center({code, field, value}) {
     if (!fields.includes(field)) throw Error('Trường không hợp lệ.');
-    let entry = directory.find(item => item.code === code);
-    if (!entry) directory.push(entry = {code, series: '', account: '', l07: '', prefix: '', alias: '', business: ''});
-    entry[field] = upper(value);
+    const days = field === 'cashDays' ? parseDays(value) : [];
+    if (field === 'cashDays' && clean(value) && !days.length) throw Error('Ghi thứ nộp tiền mặt từ 2 đến 7, ví dụ 3 hoặc 3, 6.');
+    centerEntry(code)[field] = field === 'cashDays' ? days.join(', ') : upper(value);
     await save({directory});
   },
   async clear() {
