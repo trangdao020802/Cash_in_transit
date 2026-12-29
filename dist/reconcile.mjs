@@ -527,6 +527,6 @@ export function reconcile({period, directory, sources, decisions = emptyDecision
     const missing = missingFields(center).filter(label => label !== 'ký hiệu hóa đơn' || sources.hd);
     if (missing.length) warnings.push(center.code + ' thiếu ' + missing.join(', ') + '.');
   }
-  return {period, centers, reports, payments, orders: openOrders(centers, retail), prior, warnings, ready: options.ready, linked: books.linked};
+  return {period, centers, reports, payments, orders: openOrders(centers, retail), prior, warnings, unscheduled, ready: options.ready, linked: books.linked};
 }
 

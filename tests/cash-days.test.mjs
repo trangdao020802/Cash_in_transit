@@ -4,7 +4,7 @@ import {assignCashDays, daysText, lastCashDay, parseDays, readCashDays} from '..
 import {dateText} from '../dist/domain.mjs';
 import {guideOf} from '../dist/guide.mjs';
 import {emptyDecisions, reconcile, states} from '../dist/reconcile.mjs';
-import {carryList, checkLines, checkSummary, journal} from '../dist/reports.mjs';
+import {carryList, checkLines, checkSummary, journal, lateCenters, lateMessage} from '../dist/reports.mjs';
 import {ctbRow, day, glRow, hdRow, pmlRow, sources} from './fixtures.mjs';
 
 // The centers and their days are made up: the real weekly schedule is never written in this repository.
@@ -101,6 +101,21 @@ test('mở lại kỳ đã qua thì mốc nộp dừng ở cuối kỳ, 113 khô
   const [end, later] = [day(31, 12), day(31, 12) + 20].map(today => solve({pml}, {today}));
   assert.deepEqual([end, later].map(result => [dateText(find(result, 828).late.due), find(result, 828).late.days]), [['25/12/2026', 6], ['25/12/2026', 26]]);
   assert.deepEqual([end, later].map(result => carryList(result).map(item => item.invoice)), [[831], [831]]);
+});
+
+test('gom khoản quá hạn theo center, center trễ lâu nhất đứng đầu', () => {
+  const input = {pml: [cash('HN92.HAI', 24, 9, 1000), cash('HN91.MOT', 20, 829, 5000), cash('HN91.MOT', 11, 828, 368000), cash('HN91.MOT', 26, 830, 6000), cash('HN93.BAA', 11, 25, 600)]};
+  const result = solve(input), list = lateCenters(result);
+  assert.deepEqual(list.map(({code, days, count, amount, oldest, on}) => [code, days, count, amount, dateText(oldest), on]),
+    [['HN91.MOT', 4, 2, 373000, '11/12/2026', [6]], ['HN92.HAI', 0, 1, 1000, '24/12/2026', [3, 6]]]);
+  assert.deepEqual(list[0].rows.map(row => row.invoice), [828, 829]);
+  assert.deepEqual(result.unscheduled, ['HN93.BAA']);
+  assert.equal(lateMessage(list[0]), 'HN91.MOT còn 2 hóa đơn tiền mặt chưa thấy BR, tổng 373.000 đ. Ngày nộp gần nhất là 25/12/2026, đã trễ 4 ngày.\n' +
+    '00000828 · 11/12/2026 · 368.000 đ\n00000829 · 20/12/2026 · 5.000 đ\nNhờ center kiểm tra đã nộp chưa và báo lại ngày nộp.');
+  assert.match(lateMessage(list[1]), /Ngày nộp gần nhất là hôm nay, 29\/12\/2026\./);
+  // Putting an invoice into 113 by hand does not mean that the center has handed in the cash.
+  assert.equal(lateCenters(solve(input, {marks: {[find(result, 828).id]: true}}))[0].count, 2);
+  assert.deepEqual(lateCenters(solve({pml: []})), []);
 });
 
 test('đọc bảng lịch nộp và gắn vào đúng center dù mã ghi khác', () => {

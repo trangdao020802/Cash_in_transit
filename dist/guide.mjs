@@ -1,4 +1,4 @@
-import {daysText} from './cash-days.mjs';
+import {daysText, dueText} from './cash-days.mjs';
 import {dateText, invoiceText} from './domain.mjs';
 
 const vnd = value => value.toLocaleString('vi-VN') + ' đ';
@@ -63,8 +63,7 @@ function ledgerSteps(row) {
   return steps;
 }
 
-const lateSummary = ({due, days, on, closed}) => ' Center nộp tiền mặt ' + daysText(on) + ' hằng tuần, ngày nộp ' + (closed ? 'cuối trong kỳ' : 'gần nhất') + ' là ' +
-  (days ? dateText(due) + ', đã trễ ' + days + ' ngày.' : 'hôm nay, ' + dateText(due) + '.');
+const lateSummary = late => ' Center nộp tiền mặt ' + daysText(late.on) + ' hằng tuần, ' + dueText(late);
 
 // The web sees receipts, not the cash itself: a late row may be handed in already and only lack its BR.
 function lateSteps({center, invoice, date, amount, late: {due, days}, now}) {

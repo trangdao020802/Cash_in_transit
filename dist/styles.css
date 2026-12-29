@@ -82,6 +82,7 @@ p { line-height: 1.5; }
 }
 .navigation a:hover { background: #f8dce9; }
 .navigation a[aria-current="page"] { background: var(--pink); }
+.nav-count { min-width: 20px; margin-left: 6px; padding: 1px 6px; border-radius: 12px; color: #fff8e9; background: var(--wine); font-size: 12px; line-height: 18px; text-align: center; }
 .masthead-actions { justify-self: end; display: flex; align-items: center; gap: 10px; }
 .mode { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; padding: 6px 11px; border: 1px solid #e3ca81; border-radius: 30px; color: var(--blue-ink); background: #fff0ae; font-size: 12px; font-weight: 700; }
 .mode.local { color: #2b5d4d; border-color: #b9d2c4; background: #e6f0e8; }
@@ -219,6 +220,8 @@ dialog::backdrop { background: #34201cb0; }
 .copy-line { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
 .copy-line code { flex: 1; min-width: 0; padding: 6px 9px; background: var(--paper); border: 1px solid var(--line); border-radius: 4px; font: inherit; font-size: 12px; overflow-wrap: anywhere; user-select: all; }
 .copy-line .button { flex: none; }
+.copy-line.message { align-items: flex-start; }
+.copy-line.message code { white-space: pre-line; }
 .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin: 0; }
 .detail-grid div { min-width: 0; overflow-wrap: anywhere; }
 .detail-grid dt { margin-bottom: 3px; color: var(--muted); font-size: 11px; }
@@ -230,7 +233,7 @@ dialog::backdrop { background: #34201cb0; }
 .confirmation h2 { margin-bottom: 8px; color: var(--wine-dark); font-size: 20px; }
 .confirmation p { margin-bottom: 13px; color: var(--subtle); font-size: 14px; }
 .confirmation .button-row { justify-content: flex-end; }
-@media (max-width: 870px) {
+@media (max-width: 1080px) {
   .masthead { grid-template-columns: 1fr auto; }
   .mobile-menu { display: inline-flex !important; border-color: var(--line-strong); }
   .navigation { position: absolute; top: 100%; left: 0; right: 0; display: none; background: var(--surface); border-bottom: 1px solid var(--line-strong); box-shadow: 0 8px 13px #493a301b; }
@@ -340,6 +343,7 @@ input[type="number"], input[type="text"] { min-height: 33px; padding: 5px 8px; c
 .raw-table a, .detail-grid a { color: var(--blue-ink); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
 #raw-list .control-note { margin: 0; border-inline: 0; border-radius: 0; }
 .tool-note { color: var(--muted); font-size: 12px; }
+.late-table { min-width: 960px; }
 .center-table { min-width: 1080px; }
 .center-table td { padding: 8px; }
 .center-table input { width: 100%; min-width: 96px; border-color: transparent; background: transparent; }

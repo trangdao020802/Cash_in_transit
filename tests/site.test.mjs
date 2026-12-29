@@ -103,7 +103,7 @@ test('chọn kỳ, vùng, center rồi lấy đủ nguồn và lập bút toán'
   assert.equal(await state('gl'), 'Đã nạp');
 
   // The menu order is the order of the work, and the source tables come right after loading.
-  assert.deepEqual(await page.locator('.navigation a').allInnerTexts(), ['Nạp dữ liệu', 'Dữ liệu gốc', 'Kết quả', 'Ghép BR', 'Bút toán 113', 'Center']);
+  assert.deepEqual((await page.locator('.navigation a').allInnerTexts()).map(text => text.replace(/\s*!$/, '')), ['Nạp dữ liệu', 'Dữ liệu gốc', 'Kết quả', 'Ghép BR', 'Nộp tiền mặt', 'Bút toán 113', 'Center']);
   await go('data');
   await page.waitForSelector('.raw-table');
   const {payments, sales, bank} = web.data, tabs = await page.locator('.tab-row .segment').allInnerTexts();
@@ -361,16 +361,33 @@ test('hóa đơn chưa khớp và BR chưa ghép ghi rõ thiếu dữ liệu ở
   await page.selectOption('[data-input="filter"]', 'all');
 });
 
-test('nạp lịch nộp tiền mặt thì hóa đơn Cash quá hạn vào Cần xử lý, sửa được ở trang Center', {skip, timeout: 60000}, async () => {
+test('trang Nộp tiền mặt xin lịch, liệt kê center nộp muộn; hóa đơn vào Cần xử lý, lịch sửa được ở trang Center', {skip, timeout: 60000}, async () => {
   // Made-up days for the stand-in centers, not the real schedule.
   const table = [['Centre code', 'Centre code (GCM)', 'Ngày kiểm tiền/Cash count Date'], ...branches.map(({l07, center}) => [l07, center, 'Thứ 2, weekly'])];
+  const tab = page.locator('.navigation a[href="#cash"]'), rows = page.locator('.late-table tbody tr');
   await go('load');
   assert.match(await page.locator('.book').innerText(), /chưa có lịch nộp tiền mặt/);
+  assert.match(await tab.innerText(), /!$/);
+  await go('cash');
+  assert.match(await page.locator('#content').innerText(), /Chưa có lịch nộp tiền mặt nên web chưa cảnh báo được/);
   const chooser = page.waitForEvent('filechooser');
   await page.click('[data-action="workbook"]');
   await (await chooser).setFiles({name: 'Lich.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from(await workbook([{name: 'Sheet1', rows: table}]))});
-  await page.waitForFunction(count => document.querySelector('.book').innerText.includes('lịch nộp tiền mặt của ' + count + ' center'), branches.length);
+  await page.waitForSelector('.late-table');
   await settled();
+  const listed = await rows.count();
+  assert.ok(listed > 0);
+  assert.match(await tab.innerText(), new RegExp('\\b' + listed + '$'));
+  assert.match(await rows.first().innerText(), /thứ 2\s+26\/10\/2026\s+Trễ \d+ ngày/);
+  const [code] = await rows.first().locator('td').allInnerTexts(), count = Number(await rows.first().locator('td').nth(4).innerText());
+  await rows.first().locator('[data-action="late"]').click();
+  assert.equal(await page.locator('.drawer tbody tr').count(), count);
+  assert.match(await page.locator('.drawer .message code').innerText(), new RegExp('^' + code.replace('.', '\\.') + ' còn ' + count + ' hóa đơn tiền mặt chưa thấy BR'));
+  await page.locator('.drawer [data-action="row"]').first().click();
+  assert.match(await page.locator('.drawer .guide').innerText(), /Hỏi center đã nộp/);
+  await page.click('.drawer [data-close]');
+  await go('load');
+  assert.ok((await page.locator('.book').innerText()).includes('lịch nộp tiền mặt của ' + branches.length + ' center'));
   await go('receipts');
   await page.fill('[data-input="query"]', '');
   await page.click('[data-action="sheet"][data-value="Cash"]');

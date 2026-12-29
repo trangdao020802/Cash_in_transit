@@ -1,8 +1,10 @@
+import {daysText, parseDays} from './cash-days.mjs';
 import {regions} from './centers.mjs';
 import {dateText, invoiceText, periodInfo, upper, words} from './domain.mjs';
 import {guideOf, whereText} from './guide.mjs';
 import {gapText} from './reconcile.mjs';
 import {hubChannel, hubVersion, openPages} from './hub-protocol.mjs';
+import {lateCenters, lateMessage} from './reports.mjs';
 
 const paths = {
   logo: '<path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4"/>',
@@ -24,7 +26,7 @@ const $ = selector => document.querySelector(selector);
 const content = $('#content'), drawer = $('#detail'), drawerBody = $('#detail-content'), confirmation = $('#confirmation'), fileInput = $('#file');
 for (const node of document.querySelectorAll('[data-icon]')) node.innerHTML = icon(node.dataset.icon);
 
-const names = {load: 'Nạp dữ liệu', data: 'Dữ liệu gốc', result: 'Kết quả', receipts: 'Ghép BR', journal: 'Bút toán 113', centers: 'Center'};
+const names = {load: 'Nạp dữ liệu', data: 'Dữ liệu gốc', result: 'Kết quả', receipts: 'Ghép BR', cash: 'Nộp tiền mặt', journal: 'Bút toán 113', centers: 'Center'};
 const sheetFile = '.xlsx,.xlsm,.csv,.tsv,.txt';
 const slots = {
   pml: {name: 'Payment List', from: 'Hub · Payment List', job: 'pml'},
@@ -429,6 +431,44 @@ async function rowDetail(index) {
   }
 }
 
+/* Late cash page */
+// Why no center can be called late yet, or '' when the list below is complete.
+function cashGap() {
+  const {result, slots: loaded, directory} = ui.view, link = '<a class="button primary" href="#load">Nạp dữ liệu</a>';
+  if (!directory.some(center => center.cashDays)) {
+    return '<section class="panel empty"><strong>Chưa có lịch nộp tiền mặt nên web chưa cảnh báo được</strong>Chọn file Excel có hai cột “Centre code (GCM)” và “Ngày kiểm tiền/Cash count Date”. Chỉ cần nạp một lần, trình duyệt này sẽ nhớ.<br>' +
+      button('Nạp file lịch', 'workbook', {tone: 'primary', glyph: 'upload', disabled: Boolean(ui.busy || hub.job)}) + '</section>';
+  }
+  if (!result) return emptyResult();
+  const missing = [[loaded.gl, 'RUN112'], [loaded.ctb, 'CTB']].filter(([has]) => !has).map(([, name]) => name);
+  const why = missing.length ? 'Chưa nạp ' + missing.join(' và ') : result.linked ? '' : 'CTB chưa có BR nào mang VN_DESC2 của kỳ ' + periodInfo(ui.view.period).label;
+  return why && '<section class="panel empty"><strong>' + why + '</strong>Cần cả RUN112 và CTB của kỳ này mới biết khoản tiền mặt nào chưa có BR.<br>' + link + '</section>';
+}
+const lateList = () => ui.view.result && !cashGap() ? lateCenters(ui.view.result) : [];
+const latePill = ({days}) => days ? pill('red', 'Trễ ' + days + ' ngày') : pill('amber', 'Đến ngày nộp hôm nay');
+
+function renderCash() {
+  const about = 'Hóa đơn Cash chưa có BR và có ngày trước ngày nộp gần nhất của center.', gap = cashGap();
+  if (gap) return heading('Center nộp tiền mặt muộn', about) + gap;
+  const {result} = ui.view, list = lateList(), late = list.filter(item => item.days), checked = result.centers.filter(center => parseDays(center.cashDays).length).length;
+  const rows = list.map(item => '<tr><td>' + esc(item.code) + '</td><td>' + esc(daysText(item.on)) + '</td><td>' + dateText(item.due) + '</td><td>' + latePill(item) + '</td><td class="money">' + item.count + '</td><td class="money">' + money(item.amount) +
+    '</td><td>' + dateText(item.oldest) + '</td><td>' + button('Xem và nhắc', 'late', {tone: 'ghost small', data: {code: item.code}}) + '</td></tr>');
+  return heading('Center nộp tiền mặt muộn', about, button('Đổi lịch từ file', 'workbook', {glyph: 'upload', disabled: Boolean(ui.busy || hub.job)})) +
+    notes(result.unscheduled.length ? ['Chưa có lịch nộp của ' + result.unscheduled.join(', ') + ' nên web chưa nhắc các center này. Ghi thứ nộp ở trang Center.'] : []) +
+    '<section class="panel fill">' + (rows.length ? table(['Center', 'Lịch nộp', 'Ngày nộp gần nhất', 'Số ngày trễ', 'Số hóa đơn', 'Tiền chưa có BR', 'Hóa đơn cũ nhất', ''], rows, {className: 'late-table', label: 'Center nộp tiền mặt muộn'})
+      : '<div class="empty"><strong>Không có center nào nộp muộn</strong>Mọi hóa đơn Cash trước ngày nộp gần nhất đều đã có BR.</div>') +
+    '<div class="panel-footer"><span>' + (late.length ? late.length + ' center nộp muộn · ' : '') + 'đã kiểm ' + checked + ' center có lịch trong kỳ</span></div></section>';
+}
+
+function lateDetail(code) {
+  const item = lateList().find(entry => entry.code === code), all = ui.view.result.payments;
+  if (!item) return;
+  openDrawer(code + ' · Nộp tiền mặt', '<div class="detail-title">' + latePill(item) + '<p>Center nộp ' + esc(daysText(item.on)) + ' hằng tuần, ngày nộp gần nhất ' + dateText(item.due) + '.</p></div>' +
+    '<div class="detail-card"><h3>Hóa đơn chưa có BR</h3>' + table(['Số HĐ', 'Ngày', 'Học viên', 'Tiền', ''], item.rows.map(row => '<tr><td>' + invoiceText(row.invoice) + (row.now ? '<small>Đã đưa vào 113</small>' : '') + '</td><td>' + dateText(row.date) + '</td><td class="wide">' + esc(row.student) + '</td><td class="money">' + money(row.amount) + '</td><td>' +
+      button('Mở', 'row', {tone: 'ghost small', data: {index: all.indexOf(row)}}) + '</td></tr>'), {label: 'Hóa đơn chưa có BR'}) + '</div>' +
+    '<div class="detail-card"><h3>Lời nhắc gửi center</h3><div class="copy-line message"><code>' + esc(lateMessage(item)) + '</code>' + copyButton('Copy', lateMessage(item)) + '</div></div>');
+}
+
 /* Journal page */
 function carriedList() {
   const {carried} = ui.view;
@@ -472,7 +512,7 @@ const renderCenters = () => heading('Center', 'Web tự điền từ RT01, hóa 
   segments([['present', 'Có trong kỳ'], ['missing', 'Thiếu thông tin'], ['all', 'Tất cả']], ui.centerFilter, 'center-filter') + '<input type="search" data-input="center-query" value="' + esc(ui.centerQuery) + '" placeholder="Tìm center" aria-label="Tìm center"></div><div id="center-list" class="list">' + centerTable() + '</div></section>';
 
 /* Drawing and events */
-const pages = {load: renderLoad, data: renderData, result: renderResult, receipts: renderReceipts, journal: renderJournal, centers: renderCenters};
+const pages = {load: renderLoad, data: renderData, result: renderResult, receipts: renderReceipts, cash: renderCash, journal: renderJournal, centers: renderCenters};
 // Another tab or page of a table starts at its first row; any other redraw keeps the place.
 function render(top = false) {
   const {view} = ui;
@@ -480,6 +520,9 @@ function render(top = false) {
   const page = route(), focus = document.activeElement?.closest('[data-input]')?.dataset;
   document.title = names[page] + ' · ZHN';
   $('#period-label').textContent = 'Kỳ ' + periodInfo(view.period).label;
+  // The count is seen from every page; the mark says that no schedule has been loaded, so nothing is being checked.
+  const unpaid = view.directory.some(center => center.cashDays) ? lateList().length : '!', tab = $('.navigation a[href="#cash"]');
+  tab.innerHTML = names.cash + (unpaid ? ' <b class="nav-count">' + unpaid + '</b>' : '');
   for (const link of document.querySelectorAll('.navigation a')) link.hash.slice(1) === page ? link.setAttribute('aria-current', 'page') : link.removeAttribute('aria-current');
   const scroller = () => content.querySelector('.table-scroll, .source-lines'), scroll = top ? 0 : scroller()?.scrollTop ?? 0;
   content.innerHTML = pages[page]();
@@ -557,6 +600,7 @@ const handlers = {
     centers.length ? setCenters(centers) : announce('Chọn ít nhất một center.', true);
   },
   center: ({code}) => centerDetail(code),
+  late: ({code}) => lateDetail(code),
   review({code, filter = 'review'}) {
     Object.assign(ui, {center: code, filter, query: '', page: 1});
     if (filter === 'review') ui.sheet = paymentTabs.slice(0, 4).find(sheet => ui.view.result.payments.some(row => row.sheet === sheet && row.center === code && row.tone === 'orange')) ?? 'Card';

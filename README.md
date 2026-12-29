@@ -11,17 +11,18 @@ Web đối soát Payment List, RT01 và hóa đơn bán ra với tiền về tr�
 5. **Ghép BR**: xử lý các dòng cần kiểm tra. Mở một dòng chưa khớp, khung **Cách xử lý** ghi khoản đó đã có và còn thiếu ở đâu (PML hoặc RT01, VNPT, CTB, GL) rồi hướng dẫn từng bước. VNPT ở đây là hóa đơn bán ra lấy từ trang thuế. Hóa đơn và BR khác phương thức (ví dụ Hub ghi Card, BR ghi Trans) hoặc lệch tối đa 1.000 đ không tự ghép; khi cùng center và cùng số hóa đơn theo VN_DESC2, mở một trong hai dòng để ghép tay. Số lệch vẫn nằm trong CHECK. Tab **113 tháng này** gom các hóa đơn của Card, Trans và Cash được đưa vào 113. **Bút toán 113**: nhập số JV rồi tải file.
 6. **Kết quả**: tải file từng center (ZIP) hoặc file cả kỳ.
 
-Trên máy tính, mỗi trang vừa đúng một màn hình: phần đầu trang và bộ lọc đứng yên, chỉ bảng cuộn. Màn hình hẹp hơn 871 px hoặc thấp hơn 460 px thì cả trang cuộn như thường.
+Trên máy tính, mỗi trang vừa đúng một màn hình: phần đầu trang và bộ lọc đứng yên, chỉ bảng cuộn. Màn hình hẹp hơn 871 px hoặc thấp hơn 460 px thì cả trang cuộn như thường. Hẹp hơn 1081 px thì các trang nằm trong nút menu.
 
 Danh mục center (L07, TK 131, ký hiệu hóa đơn, business) của 40 center đã ghi sẵn trong `dist/center-directory.mjs`, không cần nạp. Khi danh mục đổi, bấm **Cập nhật từ file** ở trang **Nạp dữ liệu** và chọn file Center (các cột `center`, `l07`, `ký hiệu hóa đơn`, `tk 131`, `business`) hoặc workbook, hoặc sửa ở trang **Center**; trình duyệt nhớ phần đã sửa. Mọi nguồn lấy từ web cũng nhận file xuất tay.
 
 ## Nhắc nộp tiền mặt trễ
 
-Mỗi center nộp tiền mặt vào một hoặc nhiều thứ cố định trong tuần. Lịch này không ghi trong mã nguồn vì repository công khai: bấm **Cập nhật từ file** ở trang **Nạp dữ liệu** và chọn file có hai cột `Centre code (GCM)` và `Ngày kiểm tiền/Cash count Date` (ví dụ `Thứ 3 và thứ 6, weekly`), hoặc ghi ở cột **Thứ nộp tiền mặt** của trang **Center**. Trình duyệt nhớ lịch; không đưa lịch thật vào `dist/`, `tests/` hay tài liệu.
+Mỗi center nộp tiền mặt vào một hoặc nhiều thứ cố định trong tuần. Lịch này không ghi trong mã nguồn vì repository công khai: bấm **Nạp file lịch** ở trang **Nộp tiền mặt** (hoặc **Cập nhật từ file** ở trang **Nạp dữ liệu**) và chọn file có hai cột `Centre code (GCM)` và `Ngày kiểm tiền/Cash count Date` (ví dụ `Thứ 3 và thứ 6, weekly`), hoặc ghi ở cột **Thứ nộp tiền mặt** của trang **Center**. Trình duyệt nhớ lịch; không đưa lịch thật vào `dist/`, `tests/` hay tài liệu.
 
 - Ngày nộp gần nhất = `TODAY() - MOD(WEEKDAY(TODAY()) - thứ; 7)`. Center nộp nhiều ngày một tuần thì lấy ngày gần hơn.
 - Hóa đơn Cash chưa có BR và có ngày trước ngày nộp gần nhất chuyển sang **Cần xử lý**, không tự vào 113. Khung **Cách xử lý** ghi ngày nộp gần nhất và số ngày trễ, tính từ ngày nộp gần nhất đến hôm nay. Bấm **Đưa vào 113 tháng này** nếu vẫn cần ghi nhận.
 - Mở lại kỳ đã qua thì ngày nộp gần nhất dừng ở ngày cuối kỳ, để số 113 không đổi theo ngày mở.
+- Trang **Nộp tiền mặt** gom các khoản này theo center: ngày nộp gần nhất, số ngày trễ, số hóa đơn, tiền chưa có BR, và lời nhắc để copy gửi center. Số cạnh tên trang là số center đang có khoản quá hạn; dấu ! nghĩa là chưa nạp lịch.
 - Chỉ nhắc khi đã nạp RUN112 và CTB. Web không đọc sao kê, nên khoản bị nhắc có thể đã nộp mà BR chưa lên GL hoặc CTB.
 
 ## Nguồn

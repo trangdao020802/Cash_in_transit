@@ -1,4 +1,5 @@
-import {clean, dateDigits, dayOf, invoiceText, periodInfo, push, sameAmount, upper, voucherOf} from './domain.mjs';
+import {dueText} from './cash-days.mjs';
+import {clean, dateDigits, dateText, dayOf, invoiceText, periodInfo, push, sameAmount, upper, voucherOf} from './domain.mjs';
 import {pendingSheet, rowNote, sheets, states} from './reconcile.mjs';
 
 const sum = (rows, value) => rows.reduce((total, row) => total + (value(row) || 0), 0);
@@ -63,6 +64,23 @@ export function checkSummary(result, lines = checkLines(result)) {
       sourceGap: paid - report.pmlTotal - report.retailTotal,
       review: own.filter(line => [states.check, states.alone].includes(line.status)).length + result.orders.filter(order => order.center === report.code).length};
   });
+}
+
+// The centers with cash that is past its deposit day and has no receipt, the latest first. An invoice that the user
+// has put into 113 still counts: its cash has not arrived.
+export function lateCenters({payments}) {
+  const groups = new Map();
+  for (const row of payments) if (row.late) push(groups, row.center, row);
+  return [...groups].map(([code, own]) => {
+    const rows = own.sort((a, b) => a.date - b.date || a.invoice - b.invoice);
+    return {...rows[0].late, code, count: rows.length, amount: sum(rows, row => row.amount), oldest: rows[0].date, rows};
+  }).sort((a, b) => b.days - a.days || b.amount - a.amount);
+}
+
+export function lateMessage({code, count, amount, rows, ...late}) {
+  const vnd = value => value.toLocaleString('vi-VN') + ' đ', due = dueText(late);
+  return [code + ' còn ' + count + ' hóa đơn tiền mặt chưa thấy BR, tổng ' + vnd(amount) + '. ' + due[0].toUpperCase() + due.slice(1),
+    ...rows.map(row => [invoiceText(row.invoice), dateText(row.date), vnd(row.amount)].join(' · ')), 'Nhờ center kiểm tra đã nộp chưa và báo lại ngày nộp.'].join('\n');
 }
 
 const descriptions = new Map(Object.entries({

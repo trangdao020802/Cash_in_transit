@@ -1,4 +1,4 @@
-import {clean, dayOf, upper, words} from './domain.mjs';
+import {clean, dateText, dayOf, upper, words} from './domain.mjs';
 
 // The weekdays a center hands in its cash, numbered as in Vietnamese and in Excel's WEEKDAY: 2 is Monday, 7 is Saturday.
 // This file holds no real schedule. The user loads one from a file and the browser keeps it.
@@ -10,6 +10,9 @@ export const daysText = days => days.map(day => 'thứ ' + day).join(' và ');
 
 // TODAY() - MOD(WEEKDAY(TODAY()) - day; 7), and the nearest one for a center with several days.
 export const lastCashDay = (days, today) => Math.max(...days.map(day => dayOf(today) - (dayOf(today) - day) % 7));
+
+// When a late center should have handed in its cash, for the guide of an invoice and the message to the center.
+export const dueText = ({due, days, closed}) => 'ngày nộp ' + (closed ? 'cuối trong kỳ' : 'gần nhất') + ' là ' + (days ? dateText(due) + ', đã trễ ' + days + ' ngày.' : 'hôm nay, ' + dateText(due) + '.');
 
 const labels = {code: ['centre code gcm', 'center code gcm', 'center'], l07: ['centre code', 'center code', 'l07'], days: ['ngay kiem tien cash count date', 'ngay kiem tien', 'cash count date', 'thu nop tien mat']};
 

@@ -140,7 +140,7 @@ function snapshot() {
   const checks = checkSummary(result);
   const {lines, skipped} = journal(result, space.vouchers);
   view.result = {
-    ready: result.ready, linked: result.linked, warnings: warnings(), payments: [...result.payments, ...result.orders].map(withPapers), prior: result.prior,
+    ready: result.ready, linked: result.linked, unscheduled: result.unscheduled, warnings: warnings(), payments: [...result.payments, ...result.orders].map(withPapers), prior: result.prior,
     centers: result.centers.map((center, index) => ({...center, missing: missingFields(center), totals: centerTotals(result.reports[index]), check: checks[index],
       pml: result.reports[index].pmlTotal, retail: result.reports[index].retailTotal, pub: totalPub(result.reports[index])})),
     journal: lines, skipped, businesses: [...new Set(result.centers.map(center => center.business).filter(Boolean))].sort(), voucher: defaultVoucher(space.period)
