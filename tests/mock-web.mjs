@@ -39,8 +39,10 @@ export function dataset(perCenter = 24) {
       bank.push([code, received, '112101', kind + branch.prefix, amount, 'D', branch.l07, 'TUIT01']);
       if (index % 7) {
         for (const side of ['C', 'D']) {
-          ledger.push({REFERENCE: code, T_DATE: pad(received) + '102026', ACCOUNT_CODE: side === 'C' ? branch.account : '112101', MAIN_DESC: kind, BASE_AMOUNT: amount,
-            VN_DESC2: branch.prefix + pad(day) + '102026' + pad(number, 8), D_C: side, L07: branch.l07, L08: 'TUIT01', L10: branch.business});
+          // The Hub may write a column's name in another case than its page does.
+          ledger.push({REFERENCE: code, PERIOD: '0102026', T_DATE: pad(received) + '102026', DUE_DATE: null, ACCOUNT_CODE: side === 'C' ? branch.account : '112101', MAIN_DESC: kind, VN_DESC1: 'Thu tiền học phí',
+            VN_DESC2: branch.prefix + pad(day) + '102026' + pad(number, 8), VN_DESC3: 'MA02', EN_DESC1: null, EN_DESC2: null, D_C: side, JOURNAL_TYPE: 'CTB', ASSET_CODE: null, ASSET_QTY: 1, ASSET_IND: null, CURRENCY: null,
+            CRR_AMOUNT: null, BASE_AMOUNT: amount, COURSE: 'KHOA1', L01: 'MA01', L02: '0', L03: 'MA03', L04: '0', L05: '0', L06: '0', L07: branch.l07, L08: 'TUIT01', L09: 'MA09', L10: branch.business});
         }
       }
     }

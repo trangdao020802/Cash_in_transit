@@ -368,7 +368,7 @@ function renderData() {
   return heading(title, 'Các dòng web đã nạp và đang dùng để đối soát, chỉ để xem.') + '<section class="panel fill"><div class="tab-row">' +
     segments(loaded.map(slot => [slot, sourceTabs[slot][0] + ' · ' + number.format(ui.view.slots[slot].count)]), ui.raw.slot, 'raw-slot') + '</div><div class="check-tools">' +
     '<input type="search" data-input="raw-query" value="' + esc(ui.raw.query) + '" placeholder="Tìm trong ' + esc(name) + '" aria-label="Tìm trong ' + esc(name) + '">' + (about ? '<span class="tool-note">' + esc(about) + '</span>' : '') +
-    '</div><div id="raw-list" class="list"></div></section>';
+    button('Tải cả bảng', 'download', {glyph: 'download', disabled: !ui.view.slots[ui.raw.slot].count, data: {what: 'raw', slot: ui.raw.slot}}) + '</div><div id="raw-list" class="list"></div></section>';
 }
 
 const rawCell = ({kind}, value, links) => {
@@ -384,10 +384,10 @@ async function showRaw() {
   const {slot, query, page} = ui.raw, turn = ++ui.raw.turn;
   let markup;
   try {
-    const {value} = await ask('raw', {slot, query, page}), {columns, rows, links, bare, count, size} = value;
+    const {value} = await ask('raw', {slot, query, page}), {columns, rows, links, bare, count, size, short} = value;
     if (turn === ui.raw.turn) ui.raw.page = value.page;
     // An exported file never carries the links, so only a report read from the Hub is worth another try.
-    markup = (bare && ui.view.slots[slot]?.origin === 'web' && !byFile() ? notes([number.format(bare) + (slot === 'retail' ? ' mã phiếu' : ' mã hợp đồng') + ' chưa có link. Lấy lại ' + sourceTabs[slot][0] + ' từ web bằng tiện ích ' + hubVersion + '; mã nào vẫn thiếu thì lý do ghi ở trang Nạp dữ liệu.']) : '') +
+    markup = (short ? notes(['CTB này được nạp trước khi web giữ đủ ' + columns.length + ' cột, nên các cột khác đang trống. Nạp lại CTB ở trang Nạp dữ liệu để có đủ.']) : '') + (bare && ui.view.slots[slot]?.origin === 'web' && !byFile() ? notes([number.format(bare) + (slot === 'retail' ? ' mã phiếu' : ' mã hợp đồng') + ' chưa có link. Lấy lại ' + sourceTabs[slot][0] + ' từ web bằng tiện ích ' + hubVersion + '; mã nào vẫn thiếu thì lý do ghi ở trang Nạp dữ liệu.']) : '') +
       (rows.length ? table(columns.map(column => esc(column.name)), rows.map(row => '<tr>' + row.map((item, index) => rawCell(columns[index], item, links)).join('') + '</tr>'), {className: 'raw-table', label: sourceTabs[slot][0]})
         : '<div class="empty"><strong>Không có dòng phù hợp</strong>' + (query ? 'Đổi nội dung tìm để xem dòng khác.' : '') + '</div>') + pager(count, value.page, size, 'raw-page');
   } catch (error) {
@@ -649,11 +649,11 @@ function confirmAction(title, text, yes) {
   return new Promise(resolve => confirmation.addEventListener('close', () => resolve(confirmation.returnValue === 'confirm'), {once: true}));
 }
 
-async function download({what, code}) {
+async function download({what, code, slot}) {
   if (ui.busy) return;
   setBusy('Đang lập file');
   try {
-    const {value} = await ask('download', {what, codes: code ? [code] : ui.view.result.centers.map(center => center.code)});
+    const {value} = await ask('download', {what, slot, codes: code ? [code] : ui.view.result?.centers.map(center => center.code)});
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([value.bytes], {type: value.type}));
     link.download = value.name;

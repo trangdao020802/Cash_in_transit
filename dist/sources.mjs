@@ -1,5 +1,5 @@
 import {
-  clean, dateText, invoiceNumber, invoiceText, isSharedSeries, parseAmount, parseDate, periodInfo, sameAmount, serialOf, sharedCenter,
+  clean, dateDigits, dateText, invoiceNumber, invoiceText, isSharedSeries, parseAmount, parseDate, periodInfo, sameAmount, serialOf, sharedCenter,
   upper, words
 } from './domain.mjs';
 
@@ -16,6 +16,11 @@ export const retailColumns = Object.freeze(['Center code', 'Center name', 'Stude
 export const hdColumns = Object.freeze(['STT', 'Mẫu số', 'Ký hiệu', 'Số hóa đơn', 'Trạng thái HĐ', 'Ngày hóa đơn', 'Ngày phát hành',
   'Trạng thái gửi cơ quan thuế', 'Mã cơ quan thuế', 'Tên công ty', 'Tên khách hàng (Tên đơn vị)', 'Tên người mua hàng',
   'Mã số thuế khách hàng', 'Tổng tiền trước thuế', 'Tổng tiền thuế', 'Tổng tiền hóa đơn']);
+// Every column of the Hub's Daily Interface, in the order of its page.
+export const ctbColumns = Object.freeze(['REFERENCE', 'Period', 'T_DATE', 'DUE_DATE', 'ACCOUNT_CODE', 'MAIN_DESC', 'VN_DESC1', 'VN_DESC2', 'VN_DESC3',
+  'EN_DESC1', 'EN_DESC2', 'D_C', 'JOURNAL_TYPE', 'ASSET_CODE', 'ASSET_QTY', 'ASSET_IND', 'CURRENCY', 'CRR_AMOUNT', 'BASE_AMOUNT', 'COURSE',
+  'L01', 'L02', 'L03', 'L04', 'L05', 'L06', 'L07', 'L08', 'L09', 'L10']);
+export const ctbAmounts = new Set([14, 17, 18]);
 
 // Each entry is [zero-based column, accepted headers, optional]. `also` holds what the Hub's own
 // page calls a column that its exported file names otherwise.
@@ -43,9 +48,9 @@ const layouts = {
     [0, 'transaction reference|trans reference|reference'], [1, 'transaction date|trans date'], [2, 'account code|acc code|account'],
     [3, 'description|main description'], [4, 'base amount'], [5, 'debit credit|d c'], [6, 'l07|l7|l 07|l 7'], [7, 'l08|l8|l 08|l 8']
   ]},
-  ctb: {label: 'CTB', columns: ['REFERENCE', 'VN_DESC2', 'L07', 'D_C', 'T_DATE', 'L10', 'ACC CODE'], scan: 30, fields: [
-    [0, 'reference|transaction reference'], [1, 'vn desc2|vn desc 2'], [2, 'l07|l7|l 07|l 7'], [3, 'd c|debit credit', true],
-    [4, 't date|transaction date', true], [5, 'l10|l 10', true], [6, 'acc code|account code', true]
+  ctb: {label: 'CTB', columns: ctbColumns, scan: 30, fields: [
+    [0, 'reference|transaction reference'], [7, 'vn desc2|vn desc 2'], [26, 'l07|l7|l 07|l 7'], [11, 'd c|debit credit', true],
+    [2, 't date|transaction date', true], [29, 'l10|l 10', true], [4, 'account code|acc code', true]
   ]}
 };
 
@@ -132,6 +137,10 @@ function packedDate(value) {
   const full = digits.padStart(8, '0');
   return serialOf(Number(full.slice(4)), Number(full.slice(2, 4)), Number(full.slice(0, 2)));
 }
+
+// The Hub writes 05102026 and 0102026. A spreadsheet may hold a real date there, or a number without its first zero.
+const packedText = value => dateDigits(packedDate(value)) || value;
+const periodText = value => /^\d{6}$/.test(clean(value)) ? '0' + clean(value) : value;
 
 class Issues {
   constructor(label, sheet) {
@@ -283,11 +292,17 @@ const builders = {
     if (meta.inPeriod && !rows.length) throw noReceipts(meta.inPeriod, refused, info);
     return rows;
   },
-  ctb(lines) {
-    return lines.filter(({cells}) => /br/i.test(clean(cells[0]))).map(({no, cells}) => ({
-      no, ref: clean(cells[0]), token: upper(cells[1]), l07: upper(cells[2]), side: upper(cells[3]).slice(0, 1),
-      date: packedDate(cells[4]), business: upper(cells[5]), account: upper(cells[6])
-    }));
+  ctb(lines, info, issues, map, meta) {
+    const absent = ctbColumns.filter((_, column) => map[column] < 0);
+    if (absent.length) meta.notes.push('CTB không có ' + absent.length + ' cột nên để trống: ' + absent.join(', ') + '.');
+    return lines.filter(({cells}) => /br/i.test(clean(cells[0]))).map(({no, cells}) => {
+      const date = packedDate(cells[2]);
+      cells[1] = periodText(cells[1]);
+      for (const column of [2, 3]) cells[column] = packedText(cells[column]);
+      for (const column of ctbAmounts) if (clean(cells[column])) cells[column] = parseAmount(cells[column]) ?? cells[column];
+      return {no, raw: cells, ref: clean(cells[0]), token: upper(cells[7]), l07: upper(cells[26]), side: upper(cells[11]).slice(0, 1),
+        date, business: upper(cells[29]), account: upper(cells[4])};
+    });
   }
 };
 
@@ -321,8 +336,8 @@ export function joinSources(parts) {
   const [first] = parts, {kind} = first;
   if (parts.length === 1) return first;
   const total = parts.reduce((sum, part) => sum + part.rows.length, 0), held = new Map();
-  // The first column of the Payment List only counts its lines.
-  const keyOf = ({no, raw, ...row}) => JSON.stringify(raw ? kind === 'pml' ? raw.slice(1) : raw : row);
+  // The first column of the Payment List only counts its lines. The codes of CTB are text in one file and numbers in another.
+  const keyOf = ({no, raw, ...row}) => JSON.stringify(!raw ? row : kind === 'pml' ? raw.slice(1) : kind === 'ctb' ? raw.map(clean) : raw);
   const rows = kind === 'hd' ? mergeInvoices(parts) : parts.flatMap(part => {
     const own = new Map();
     return part.rows.filter(row => {
@@ -333,7 +348,7 @@ export function joinSources(parts) {
       return true;
     });
   });
-  const notes = parts.flatMap(part => part.notes);
+  const said = parts.flatMap(part => part.notes), notes = kind === 'ctb' ? [...new Set(said)] : said;
   if (rows.length < total) notes.push('Đã bỏ ' + (total - rows.length) + ' dòng trùng giữa các file.');
   return {...first, rows, notes, skipped: parts.flatMap(part => part.skipped)};
 }

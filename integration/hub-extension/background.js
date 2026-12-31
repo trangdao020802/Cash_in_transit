@@ -408,7 +408,7 @@ async function readLedger(run) {
       throw Error('Chưa mở được Daily Interface. Mở trang này trên tab Hub để kiểm tra quyền xem rồi lấy lại.');
     });
   const regions = [...new Set(['AHN', 'ATH', ...(job.region === 'north' ? [] : listed)])];
-  const rows = [];
+  const rows = [], found = new Set(), spare = new Set();
   for (const part of ranges) {
     for (const region of regions) {
       const label = 'CTB ' + region + ' · ' + part.from.split('-').reverse().join('/') + ' – ' + part.to.split('-').reverse().join('/');
@@ -430,6 +430,8 @@ async function readLedger(run) {
         if (data.rows.length && seen.has(mark)) throw Error(label + ' trả trùng trang ' + number + '. Bấm lấy lại.');
         seen.add(mark);
         for (const row of data.rows) rows.push(row);
+        for (const name of data.found) found.add(name);
+        for (const name of data.spare) spare.add(name);
       };
       add(1, first);
       for (let next = 2; next <= pages; next += 3) {
@@ -445,7 +447,9 @@ async function readLedger(run) {
   const receipts = rows.filter(row => /br/i.test(String(row[0])));
   if (rows.length > maxRows * 10) throw Error('CTB có quá nhiều dòng.');
   for (let start = 0; start < receipts.length; start += 1000) run.post({type: 'rows', rows: receipts.slice(start, start + 1000)});
-  run.post({type: 'done', headers: [...sunColumns], total: receipts.length, notes: ranges.length > 1 ? ['Gồm cả BR ' + lateDays + ' ngày đầu tháng sau.'] : []});
+  // A heading stays blank for a column the Hub did not send, so that the site can name it.
+  run.post({type: 'done', headers: sunColumns.map(name => found.has(name) ? name : ''), total: receipts.length, notes: [
+    ...(ranges.length > 1 ? ['Gồm cả BR ' + lateDays + ' ngày đầu tháng sau.'] : []), ...(found.size < sunColumns.length && spare.size ? ['Hub gọi các cột còn lại là: ' + [...spare].join(', ') + '.'] : [])]});
 }
 
 // Sold invoices come from the "Tải HĐ hàng loạt" tool, which runs on the tax portal

@@ -3,6 +3,7 @@ import {after, before, test} from 'node:test';
 import {readSheets} from '../dist/workbook.mjs';
 import {workbook} from '../dist/xlsx-export.mjs';
 import {available, hurry, openBrowser, site} from './browser.mjs';
+import {ctbColumns} from '../dist/sources.mjs';
 import {day, glTable} from './fixtures.mjs';
 import {branches, contractOf, contractUrl, mockWeb} from './mock-web.mjs';
 
@@ -120,6 +121,23 @@ test('chọn kỳ, vùng, center rồi lấy đủ nguồn và lập bút toán'
   assert.equal(await page.inputValue('[data-input="raw-query"]'), '');
   await page.click('[data-action="raw-page"][aria-label="Trang sau"]');
   await page.waitForFunction(count => document.querySelector('#raw-list .panel-footer').innerText.includes('51–' + Math.min(count, 100)), bank.length);
+
+  // Every table is saved whole, whatever is being searched or shown, under the headings of the page.
+  const files = {pml: ['PAYMENT_LIST_10.26.xlsx', payments.length], retail: ['RT01_10.26.xlsx', sales.length], ctb: ['CTB_10.26.xlsx', web.data.ledger.length], hd1: ['HOA_DON_TK1_10.26.xlsx'], hd2: ['HOA_DON_TK2_10.26.xlsx'], gl: ['RUN112_10.26.xlsx', bank.length]};
+  for (const [slot, [name, count]] of Object.entries(files)) {
+    await page.click('.tab-row [data-value="' + slot + '"]');
+    await page.waitForSelector('.raw-table');
+    const heads = await page.locator('.raw-table thead th').allTextContents(), shown = Number((await page.locator('.tab-row [aria-pressed="true"]').innerText()).split(' · ')[1]);
+    await page.fill('[data-input="raw-query"]', 'không có dòng nào như vậy');
+    await page.waitForFunction(() => !document.querySelector('.raw-table'));
+    const file = await save('[data-what="raw"]');
+    await settled();
+    const [sheet] = await readSheets(new File([file.bytes], file.name));
+    assert.deepEqual([file.name, sheet.rows.length - 1, sheet.rows[0].cells], [name, count ?? shown, heads], slot);
+    if (slot === 'ctb') assert.deepEqual(heads, [...ctbColumns]);
+    await page.fill('[data-input="raw-query"]', '');
+    await page.waitForSelector('.raw-table');
+  }
 
   await go('receipts');
   const waiting = web.data.invoices.filter(row => row.number % 5 === 0 && row.day > 3);

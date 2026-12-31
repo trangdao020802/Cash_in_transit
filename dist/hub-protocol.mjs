@@ -1,9 +1,9 @@
 import {centerIds, centerScope, regions} from './centers.mjs';
 import {clean, periodInfo, serialOf, upper} from './domain.mjs';
-import {hdColumns} from './sources.mjs';
+import {ctbColumns, hdColumns} from './sources.mjs';
 
 export const hubChannel = 'zhn-hub/v2';
-export const hubVersion = '2.6.0';
+export const hubVersion = '2.7.0';
 export const hubMatch = 'https://hub24.apollo.vn/*';
 export const hubOrigin = 'https://hub24.apollo.vn:7777';
 export const retailOrigin = 'https://hub24.apollo.vn:3333';
@@ -11,7 +11,7 @@ export const paymentPath = '/report/PaymentList';
 export const retailPath = '/retailreport/book-gift-pt-fee';
 export const sunPath = '/SunIntergration/dailyinterface';
 export const sunPageSize = 100;
-export const sunColumns = Object.freeze(['REFERENCE', 'T_DATE', 'ACCOUNT_CODE', 'MAIN_DESC', 'VN_DESC2', 'D_C', 'BASE_AMOUNT', 'L07', 'L08', 'L10']);
+export const sunColumns = ctbColumns;
 // BRs received in the first days of the next month can settle invoices of this period.
 export const lateDays = 5;
 export const maxRows = 60000;
