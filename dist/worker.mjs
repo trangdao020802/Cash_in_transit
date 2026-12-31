@@ -3,11 +3,12 @@ import {builtDirectory, directoryVersion} from './center-directory.mjs';
 import {centerIds, regions} from './centers.mjs';
 import {clean, monthLabel, periodInfo, serialOf, upper, words} from './domain.mjs';
 import {centerBundle, journalWorkbook, periodWorkbook} from './export-files.mjs';
+import {choose, inspect, keepCells, lookVersion, shareOf} from './folder.mjs';
 import {voidStates} from './hub-protocol.mjs';
 import {centerTotals, carryList, checkSummary, defaultVoucher, journal, settleCarried, totalPub} from './reports.mjs';
 import {rawTable} from './raw-data.mjs';
 import {emptyDecisions, missingFields, receiptChoices, reconcile} from './reconcile.mjs';
-import {mergeInvoices, readDirectory, readSource, sourceLabel} from './sources.mjs';
+import {joinSources, mergeInvoices, readDirectory, readSource, sourceLabel} from './sources.mjs';
 import {readSheets} from './workbook.mjs';
 
 const slots = {pml: 'pml', retail: 'retail', ctb: 'ctb', gl: 'gl', hd1: 'hd', hd2: 'hd'};
@@ -21,6 +22,9 @@ let directory = [];
 let space = blank(settings.period);
 let carried = [];
 let result = null, problem = '', stored = true;
+// The folder the user chose, what is known of its files for the open period, and the rows read so far.
+let folder = null, looked = {}, listed = [];
+const parsed = new Map();
 let queue = Promise.resolve();
 
 const database = new Promise((resolve, reject) => {
@@ -72,6 +76,10 @@ async function open(period) {
   settings.period = period;
   space = {...blank(period), ...await load('period:' + period)};
   carried = await load('carry:' + previous(period)) ?? [];
+  const known = await load('files:' + period);
+  looked = known?.version === lookVersion ? known.files : {};
+  listed = [];
+  parsed.clear();
 }
 
 const currentSources = () => {
@@ -131,7 +139,7 @@ function withPapers(row) {
 }
 
 function snapshot() {
-  const view = {settings, stored, problem, directory, period: space.period, decisions: {earlyDays: space.decisions.earlyDays}, vouchers: space.vouchers,
+  const view = {settings, stored, problem, directory, period: space.period, decisions: {earlyDays: space.decisions.earlyDays}, vouchers: space.vouchers, folder, files: listed, hold: Boolean(space.hold),
     slots: Object.fromEntries(Object.entries(space.slots).map(([key, slot]) => [key, slot.meta])), carriedCount: carried.length};
   const ctb = space.slots.ctb?.source.rows ?? [];
   view.carried = settleCarried(carried, ctb);
@@ -163,9 +171,19 @@ function keepChosen(source, meta) {
   return {...source, rows};
 }
 
-function put(slot, sheets, details, links = {}) {
+// `books` holds the sheets of each chosen file.
+function put(slot, books, details, links) {
+  keep(slot, joinSources(books.map(({name, sheets}) => {
+    try {
+      return readSource(slots[slot], sheets, space.period, details.name);
+    } catch (error) {
+      throw books.length > 1 ? Error('File ' + name + ': ' + error.message) : error;
+    }
+  })), details, links);
+}
+
+function keep(slot, {notes, ...found}, details, links = {}) {
   const meta = {name: '', origin: 'file', notes: [], ...details, at: Date.now()};
-  const {notes, ...found} = readSource(slots[slot], sheets, space.period, meta.name);
   meta.notes = [...meta.notes, ...notes];
   const source = keepChosen(found, meta);
   if (slots[slot] === 'hd') {
@@ -178,6 +196,92 @@ function put(slot, sheets, details, links = {}) {
   meta.count = source.rows.length;
   meta.total = source.rows.reduce((sum, row) => sum + (row.amount ?? row.total ?? 0), 0);
   space.slots[slot] = {source, meta, links};
+}
+
+const fileKey = ({name, size, lastModified}) => [name, size, lastModified].join('|');
+
+async function look(file, key) {
+  let seen;
+  try {
+    // A report cannot have been made before the period it covers.
+    const [year, month] = space.period.split('-').map(Number);
+    seen = file.lastModified < new Date(year, month - 1, 1).getTime() ? {other: true} : inspect(await readSheets(file), space.period, file.name);
+  } catch (error) {
+    // Excel or a running download can hold a file for a moment, so it is read again next time.
+    seen = {error: error.message, busy: error instanceof DOMException};
+  }
+  const {source, ...rest} = seen;
+  looked[key] = rest;
+  if (source) parsed.set(key, source);
+}
+
+// Puts the chosen parts of one kind into their slots. The two invoice slots take one file each, and
+// a slot keeps invoices of series that the new files do not hold.
+function place(kind, parts, origin) {
+  const own = Object.keys(slots).filter(slot => slots[slot] === kind), before = {...space.slots};
+  const pieces = parts.map(part => ({names: [part.name], source: keepCells(parsed.get(part.key), part.cells)})).sort((a, b) => b.source.rows.length - a.source.rows.length);
+  const held = new Set(pieces.flatMap(({source}) => source.rows.map(row => shareOf(kind, row))));
+  for (const slot of own) if (own.length === 1 || space.slots[slot]?.source.rows.every(row => held.has(shareOf(kind, row)))) delete space.slots[slot];
+  const free = own.filter(slot => !space.slots[slot]);
+  try {
+    if (!free.length) throw Error('Hai ô hóa đơn đang giữ hóa đơn không có trong file mới. Bỏ một ô rồi đọc lại.');
+    for (const [index, slot] of free.entries()) {
+      const group = index === free.length - 1 ? pieces.slice(index) : pieces.slice(index, index + 1);
+      if (group.length) keep(slot, joinSources(group.map(({source}) => source)), {name: group.flatMap(({names}) => names).join(', '), origin});
+    }
+  } catch (error) {
+    space.slots = before;
+    throw error;
+  }
+}
+
+// Sorts a set of files by what they hold and loads the newest ones of the open period. Without `force`,
+// a source is left alone when nothing new came for it or when the user chose its file more recently.
+async function gather({files, force = false, origin = 'folder'}, progress) {
+  if (force) space.hold = false;
+  else if (space.hold) return {same: true};
+  const keys = files.map(fileKey), fresh = files.filter((file, index) => {
+    const seen = looked[keys[index]];
+    return !seen || seen.busy || (force && seen.error);
+  });
+  for (const [index, file] of fresh.entries()) {
+    progress('Đang đọc ' + file.name + (fresh.length > 1 ? ' · ' + (index + 1) + '/' + fresh.length : ''));
+    await look(file, fileKey(file));
+  }
+  if (origin === 'folder') looked = Object.fromEntries(keys.map(key => [key, looked[key]]));
+  if (fresh.length) await save({['files:' + space.period]: {version: lookVersion, files: looked}});
+  const known = files.map((file, index) => ({...looked[keys[index]], key: keys[index], name: file.name, time: file.lastModified, file}));
+  const picks = choose(known), loaded = [], failed = {}, kept = new Set();
+  for (const [kind, parts] of Object.entries(picks)) {
+    const metas = Object.keys(slots).filter(slot => slots[slot] === kind && space.slots[slot]).map(slot => space.slots[slot].meta);
+    const chosen = metas.filter(meta => meta.origin !== 'folder'), used = new Set(space.used?.[kind]);
+    if (!force && chosen.some(meta => meta.at > Math.max(...parts.map(part => part.time)))) {
+      kept.add(kind);
+      continue;
+    }
+    if (origin === 'folder' && metas.length && !chosen.length && parts.every(part => used.has(part.key))) continue;
+    try {
+      for (const part of parts) if (!parsed.has(part.key)) await look(part.file, part.key);
+      if (parts.some(part => !parsed.has(part.key))) throw Error('File vừa thay đổi trong lúc đọc. Đọc lại một lần nữa.');
+      place(kind, parts, origin);
+      space.used = {...space.used, [kind]: parts.map(part => part.key)};
+      loaded.push(sourceLabel(kind));
+    } catch (error) {
+      failed[kind] = error.message;
+    }
+  }
+  listed = known.map(({key, name, time, kind, other, mixed, error}) => {
+    const used = picks[kind]?.some(part => part.key === key), wrong = error ?? (used ? failed[kind] : undefined);
+    return {name, time, label: kind ? sourceLabel(kind) : '', state: wrong ? 'error' : other ? 'other' : mixed ? 'mixed' : !kind ? 'none' : kept.has(kind) ? 'kept' : used ? 'used' : 'old', detail: wrong ?? ''};
+  }).sort((a, b) => b.time - a.time);
+  const wrong = listed.filter(file => file.state === 'error').length;
+  if (!loaded.length) {
+    if (force) await saveSpace();
+    if (force && !Object.keys(picks).length && !wrong) return {same: true, message: 'Chưa thấy file nào của kỳ ' + periodInfo(space.period).label + '.'};
+    return {same: true, message: wrong && (force || fresh.length) ? wrong + ' file chưa đọc được. Bấm Xem các file để biết lý do.' : force ? 'Không có file mới hơn.' : ''};
+  }
+  await saveSpace();
+  return {message: 'Đã nạp ' + loaded.join(', ') + '.' + (wrong ? ' Còn ' + wrong + ' file chưa đọc được.' : '')};
 }
 
 function centerEntry(code) {
@@ -231,7 +335,7 @@ async function importWorkbook(file, progress) {
   for (const [slot, kind] of Object.entries(slots)) {
     if (slot === 'hd2' || space.slots[slot] || (slot === 'hd1' && space.slots.hd2)) continue;
     try {
-      put(slot, sheets, {name: file.name});
+      put(slot, [{name: file.name, sheets}], {name: file.name});
       filled.push(sourceLabel(kind));
     } catch {
       skipped.push(sourceLabel(kind));
@@ -259,12 +363,23 @@ const actions = {
     await save({settings});
     return {quiet: true};
   },
-  async source({slot, file, sheets, meta = {}, links}, progress) {
-    put(slot, sheets ?? await readSheets(file, progress), {name: file?.name ?? meta.name ?? '', ...meta}, links);
+  async source({slot, files = [], sheets, meta = {}, links}, progress) {
+    const books = sheets ? [{sheets}] : [];
+    for (const file of files) books.push({name: file.name, sheets: await readSheets(file, progress)});
+    put(slot, books, {name: files.map(file => file.name).join(', '), ...meta}, links);
     await saveSpace();
   },
+  gather,
+  async folder({handle}) {
+    folder = handle;
+    space.hold = false;
+    await save({folder});
+    return {same: true};
+  },
+  // The folder would bring removed data straight back, so it waits until the user asks for it.
   async remove({slot}) {
     delete space.slots[slot];
+    space.hold = Boolean(folder);
     await saveSpace();
   },
   async workbook({file}, progress) {
@@ -310,8 +425,8 @@ const actions = {
     await save({directory});
   },
   async clear() {
-    space = blank(space.period);
-    await save({['period:' + space.period]: null, ['carry:' + space.period]: null});
+    space = {...blank(space.period), hold: Boolean(folder)};
+    await save({['period:' + space.period]: folder ? space : null, ['carry:' + space.period]: null});
   }
 };
 
@@ -338,6 +453,7 @@ const readers = {
 const starting = (async () => {
   settings = {...settings, ...await load('settings')};
   directory = await load('directory') ?? [];
+  folder = await load('folder') ?? null;
   await rememberCenters();
   await open(settings.period);
   await compute();
@@ -356,8 +472,10 @@ self.onmessage = ({data: {request, action, fields}}) => {
       }
       const done = await actions[action](fields, progress);
       if (done?.quiet) return reply({value: null});
-      progress('Đang đối soát');
-      await compute();
+      if (!done?.same) {
+        progress('Đang đối soát');
+        await compute();
+      }
       reply({view: snapshot(), message: done?.message});
     } catch (error) {
       reply({error: error?.message || 'Không xử lý được dữ liệu.'});

@@ -4,16 +4,28 @@ Web đối soát Payment List, RT01 và hóa đơn bán ra với tiền về tr�
 
 ## Dùng hằng tháng
 
-1. Mở Hub trên một tab, đăng nhập và để tab đó mở. **Nạp dữ liệu**: chọn kỳ, vùng và center, bấm **Lấy Payment List, RT01, CTB**.
-2. Mở trang thuế trên một tab, rồi lấy hóa đơn bán ra cho từng tài khoản. Đăng nhập và gõ captcha trên trang thuế; công cụ **Tải HĐ hàng loạt** tự chạy rồi trả danh sách về web: khoảng 10 giây nếu trang thuế cho lấy cả danh sách một lần, không thì khoảng 6 giây cho mỗi 50 hóa đơn.
-3. Chọn file RUN112. Web đọc sheet `RUN112`: tiêu đề ở dòng 7, dữ liệu từ dòng 8. Lọc xong không còn dòng nào thì web không nạp, và báo cột cùng giá trị đã loại các dòng đó.
+1. **Nạp dữ liệu**: chọn kỳ, bấm **Chọn thư mục** và chọn thư mục chứa các file đã xuất. Chỉ chọn một lần, trình duyệt nhớ thư mục.
+2. Xuất Payment List, RT01, CTB từ Hub và hóa đơn bán ra từ VNPT hoặc trang thuế vào thư mục đó, rồi quay lại web. Web tự đọc file mới. Nút **Cách lấy file** ở từng nguồn ghi các bước xuất theo kỳ đang mở.
+3. Để file RUN112 vào cùng thư mục. Web đọc sheet `RUN112`: tiêu đề ở dòng 7, dữ liệu từ dòng 8. Lọc xong không còn dòng nào thì web không nạp, và báo cột cùng giá trị đã loại các dòng đó.
 4. **Dữ liệu gốc**: xem lại các dòng đã nạp của từng nguồn, tìm theo mã, tên, ngày hoặc số tiền. Mã ở cột Contract code của Payment List và Order code của RT01 mở hồ sơ, phiếu trên Hub.
 5. **Ghép BR**: xử lý các dòng cần kiểm tra. Mở một dòng chưa khớp, khung **Cách xử lý** ghi khoản đó đã có và còn thiếu ở đâu (PML hoặc RT01, VNPT, CTB, GL) rồi hướng dẫn từng bước. VNPT ở đây là hóa đơn bán ra lấy từ trang thuế. Hóa đơn và BR khác phương thức (ví dụ Hub ghi Card, BR ghi Trans) hoặc lệch tối đa 1.000 đ không tự ghép; khi cùng center và cùng số hóa đơn theo VN_DESC2, mở một trong hai dòng để ghép tay. Số lệch vẫn nằm trong CHECK. Tab **113 tháng này** gom các hóa đơn của Card, Trans và Cash được đưa vào 113. **Bút toán 113**: nhập số JV rồi tải file.
 6. **Kết quả**: tải file từng center (ZIP) hoặc file cả kỳ.
 
 Trên máy tính, mỗi trang vừa đúng một màn hình: phần đầu trang và bộ lọc đứng yên, chỉ bảng cuộn. Màn hình hẹp hơn 871 px hoặc thấp hơn 460 px thì cả trang cuộn như thường. Hẹp hơn 1081 px thì các trang nằm trong nút menu.
 
-Danh mục center (L07, TK 131, ký hiệu hóa đơn, business) của 40 center đã ghi sẵn trong `dist/center-directory.mjs`, không cần nạp. Khi danh mục đổi, bấm **Cập nhật từ file** ở trang **Nạp dữ liệu** và chọn file Center (các cột `center`, `l07`, `ký hiệu hóa đơn`, `tk 131`, `business`) hoặc workbook, hoặc sửa ở trang **Center**; trình duyệt nhớ phần đã sửa. Mọi nguồn lấy từ web cũng nhận file xuất tay.
+Danh mục center (L07, TK 131, ký hiệu hóa đơn, business) của 40 center đã ghi sẵn trong `dist/center-directory.mjs`, không cần nạp. Khi danh mục đổi, bấm **Cập nhật từ file** ở trang **Nạp dữ liệu** và chọn file Center (các cột `center`, `l07`, `ký hiệu hóa đơn`, `tk 131`, `business`) hoặc workbook, hoặc sửa ở trang **Center**; trình duyệt nhớ phần đã sửa. 
+## Nạp từ thư mục
+
+Cách nạp chính là đọc file trong một thư mục, không cần cài gì thêm. Web chỉ đọc, không ghi và không gửi file đi đâu.
+
+- Nên dùng một thư mục riêng, ví dụ `ZHN` nằm trong Downloads. Chrome có thể không cho chọn thẳng thư mục Downloads.
+- Web đọc lại khi mở trang, khi đổi kỳ và khi quay lại tab. Chrome có thể hỏi lại quyền; khi đó bấm **Cho phép đọc thư mục**.
+- Web nhận loại file theo tiêu đề cột, không theo tên file. File của kỳ khác, file tổng hợp nhiều nguồn và file lạ được bỏ qua. **Xem các file** ghi từng file đang được dùng hay không, và lỗi nếu có.
+- Nhiều file cùng một nguồn: file mới nhất được dùng. File cũ chỉ bù phần file mới không có, như vùng khác hoặc nửa đầu tháng. RUN112 luôn lấy nguyên file mới nhất.
+- Bỏ một nguồn bằng tay thì web tạm dừng tự đọc, đến khi bấm **Đọc lại thư mục**.
+- Không dùng được thư mục thì bấm **Chọn nhiều file**, hoặc **Chọn file** ở từng nguồn.
+- File xuất không kèm link hợp đồng và phiếu trên Hub, nên các mã ở **Dữ liệu gốc** là chữ thường.
+- File từ nút **Xuất hóa đơn** của trang thuế chưa được thử với file thật. Thiếu cột thì web báo tên cột thiếu và các cột đang có.
 
 ## Nhắc nộp tiền mặt trễ
 
@@ -32,12 +44,12 @@ Mỗi center nộp tiền mặt vào một hoặc nhiều thứ cố định tro
 | Payment List | `hub24.apollo.vn:7777/report/paymentlist` |
 | RT01 | `hub24.apollo.vn:3333/retailreport/book-gift-pt-fee`, bảng số 2 |
 | CTB | `hub24.apollo.vn:7777/sunintergration/dailyinterface`, AHN và ATH, thêm 5 ngày đầu tháng sau |
-| Hóa đơn bán ra | Công cụ Tải HĐ hàng loạt trên `hoadondientu.gdt.gov.vn`, hai tài khoản; hoặc file ZIP tự tải bằng công cụ này |
+| Hóa đơn bán ra | Hai tài khoản: file `BaoCaoChiTietHoaDon.xlsx` từ VNPT, hoặc file từ nút **Xuất hóa đơn** trên `hoadondientu.gdt.gov.vn` |
 | RUN112 | File, sheet `RUN112`, dữ liệu từ dòng 8 |
 
-## Tiện ích
+## Tiện ích (tùy chọn)
 
-Việc lấy dữ liệu từ web cần tiện ích **ZHN · Kết nối Hub** bản 2.6.0. Tải và cài theo hướng dẫn ở trang **Nạp dữ liệu**; ai đang dùng bản cũ phải gỡ và cài lại. Tiện ích đọc trang bằng phiên đăng nhập sẵn có của trình duyệt, không lưu và không gửi mật khẩu.
+Máy được phép cài tiện ích **ZHN · Kết nối Hub** bản 2.6.0 (`dist/ZHN_Hub_Connect.zip`) thì trang **Nạp dữ liệu** hiện thêm chọn vùng, center và các nút lấy thẳng từ web, thay cho phần thư mục. Máy không có tiện ích thì trang không nhắc đến nó. Tiện ích đọc trang bằng phiên đăng nhập sẵn có của trình duyệt, không lưu và không gửi mật khẩu.
 
 Tiện ích không tạo tab nào. Báo cáo Hub được mở trong một khung ẩn của tab Hub đang mở, đọc xong thì gỡ khung; trang trên tab đó giữ nguyên. Chưa có tab Hub hoặc phiên đã hết thì web nhắc mở hoặc đăng nhập rồi tự lấy tiếp.
 
@@ -74,6 +86,7 @@ Web dùng Aptos Narrow có sẵn trên máy; font này của Microsoft nên khô
 | --- | --- |
 | `app.mjs`, `worker.mjs` | Giao diện; tính toán và lưu dữ liệu theo kỳ |
 | `sources.mjs`, `workbook.mjs` | Đọc và kiểm tra từng nguồn |
+| `folder.mjs` | Nhận loại file, kỳ và chọn file mới nhất trong thư mục |
 | `raw-data.mjs` | Bảng của trang Dữ liệu gốc |
 | `retail.mjs`, `guide.mjs` | Phiếu RT01 cần xử lý; nơi có, nơi thiếu dữ liệu và các bước xử lý |
 | `cash-days.mjs` | Lịch nộp tiền mặt: đọc file lịch, tính ngày nộp gần nhất |

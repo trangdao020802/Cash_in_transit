@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import {after, before, test} from 'node:test';
+import {choose, inspect} from '../dist/folder.mjs';
+import {workbook} from '../dist/xlsx-export.mjs';
+import {available, openPlain, site} from './browser.mjs';
+import {ctbRow, ctbSheets, day, glRow, glSheets, hdRow, hdSheets, period, pmlRow, pmlSheets, retailRow, retailSheets} from './fixtures.mjs';
+import {mockWeb} from './mock-web.mjs';
+
+const look = (sheets, at = period) => inspect(sheets, at, 'x');
+const pml = (...rows) => pmlSheets(rows.map(([center, date, invoice, amount = 1000000]) => pmlRow(center, date, invoice, amount, 'Cash')));
+
+test('nhận ra loại file và kỳ của file', () => {
+  const kinds = [pml(['HN5.NVL', '05/10/2026', 1]), retailSheets([retailRow('HN5.NVL', '10/25/2026', 2, 90000, 'Tiền mặt')]), hdSheets([hdRow('C26TVL', 1, day(5), 100)]),
+    glSheets([glRow('BRV1', day(3), 'Tuition by Card NVL', 100)]), ctbSheets([ctbRow('BRV1', 'NVL0210202600000012')])];
+  assert.deepEqual(kinds.map(sheets => look(sheets).kind), ['pml', 'retail', 'hd', 'gl', 'ctb']);
+  assert.ok(kinds.every(sheets => look(sheets).source));
+  // The same files in another month belong to another period, which is no error. RT01 may write either date order.
+  assert.deepEqual(kinds.map(sheets => look(sheets, '2026-12').other), Array(5).fill(true));
+  assert.equal(look(retailSheets([retailRow('HN5.NVL', '25/10/2026', 2, 90000, 'Tiền mặt')]), '2026-12').other, true);
+  assert.deepEqual(look([{name: 'Sheet1', rows: [{no: 1, cells: ['center', 'l07']}]}]), {});
+  assert.deepEqual(look([...kinds[0], ...kinds[1]]), {mixed: true});
+  // One line of another month inside this month's file is a mistake to show, not a reason to skip the file.
+  assert.match(look(pml(['HN5.NVL', '05/10/2026', 1], ['HN5.NVL', '05/11/2026', 2])).error, /1 dòng cần sửa/);
+});
+
+test('CTB lấy cả BR 5 ngày đầu tháng sau và bỏ ngày khác', () => {
+  const {source} = look(ctbSheets([ctbRow('BRV1', 'A', 'HN0005.NVL', 'C', 5102026), ctbRow('BRV2', 'B', 'HN0005.NVL', 'C', 5112026), ctbRow('BRV3', 'C', 'HN0005.NVL', 'C', 6112026), ctbRow('BRV4', 'D', 'HN0005.NVL', 'C', 30092026)]));
+  assert.deepEqual(source.rows.map(row => row.ref), ['BRV1', 'BRV2']);
+});
+
+test('lấy file mới nhất, file cũ chỉ bù phần file mới không có', () => {
+  const file = (name, time, sheets) => ({key: name, name, time, ...look(sheets)});
+  const used = files => (choose(files).pml ?? []).map(item => [item.name, [...item.cells].map(cell => cell.split('\t')[0])]);
+  const full = file('cu', 1, pml(['HN5.NVL', '02/10/2026', 1], ['HN5.NVL', '30/10/2026', 2], ['HN7.VQ', '03/10/2026', 1]));
+  const again = file('moi', 2, pml(['HN5.NVL', '01/10/2026', 5], ['HN5.NVL', '31/10/2026', 2], ['HN7.VQ', '03/10/2026', 1]));
+  assert.deepEqual(used([full, again]).map(([name]) => name), ['moi']);
+  // Another region stays, and so does the first half of the month when the newer file starts later.
+  const one = file('mot center', 3, pml(['HN7.VQ', '01/10/2026', 1], ['HN7.VQ', '31/10/2026', 9]));
+  assert.deepEqual(used([full, one]), [['mot center', ['HN7.VQ', 'HN7.VQ']], ['cu', ['HN5.NVL', 'HN5.NVL']]]);
+  const half = file('nua sau', 4, pml(['HN5.NVL', '16/10/2026', 3], ['HN5.NVL', '30/10/2026', 2]));
+  assert.deepEqual(used([full, half]).map(([name, cells]) => [name, cells.length]), [['nua sau', 2], ['cu', 2]]);
+});
+
+const skip = available ? false : 'Máy này không có Playwright.';
+let web, context, page;
+const errors = [];
+before(async () => {
+  if (skip) return;
+  web = await mockWeb();
+  context = await openPlain(web.args, {viewport: {width: 1366, height: 625}});
+  // The browser's own storage stands in for a folder on the disk: same handles, no system dialog.
+  await context.addInitScript(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('ZHN', {create: true}); });
+  page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(site);
+  await page.waitForSelector('.source-lines');
+  await page.fill('[data-input="period"]', '2026-10');
+  await page.waitForFunction(() => document.querySelector('#period-label').textContent === 'Kỳ 10/2026');
+});
+after(async () => {
+  await context?.close();
+  web?.close();
+});
+
+const bytesOf = async sheets => [...await workbook(sheets.map(({name, rows}) => ({name, rows: Array.from({length: rows.at(-1).no}, (_, index) => rows.find(row => row.no === index + 1)?.cells ?? [])})))];
+const drop = async (name, sheets) => page.evaluate(async ([name, bytes]) => {
+  const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('ZHN', {create: true});
+  const writer = await (await folder.getFileHandle(name, {create: true})).createWritable();
+  await writer.write(new Uint8Array(bytes));
+  await writer.close();
+}, [name, await bytesOf(sheets)]);
+const row = slot => page.locator('.source-line[data-slot="' + slot + '"]').innerText();
+const loaded = (slot, count) => page.waitForFunction(([slot, count]) => document.querySelector('#content').getAttribute('aria-busy') === 'false' &&
+  document.querySelector('[data-slot="' + slot + '"] .source-count').innerText.startsWith(count + ' dòng'), [slot, count]);
+const back = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+
+test('máy không cài được tiện ích: chọn thư mục một lần, file mới tự vào', {skip, timeout: 60000}, async () => {
+  assert.doesNotMatch(await page.locator('#content').innerText(), /tiện ích|Lấy từ web/i);
+  assert.equal(await page.locator('[data-action="pull"], [data-action="pull-all"], .setup').count(), 0);
+  await drop('ReportPaymentList_NORTH.xlsx', pml(['HN5.NVL', '05/10/2026', 1], ['HN5.NVL', '20/10/2026', 2], ['HN7.VQ', '06/10/2026', 1]));
+  await drop('BaoCaoChiTietHoaDon.xlsx', hdSheets([hdRow('C26TVL', 1, day(5), 1000000), hdRow('C26TVL', 2, day(20), 1000000)]));
+  await drop('BaoCaoChiTietHoaDon (1).xlsx', hdSheets([hdRow('C26TVQ', 1, day(6), 1000000)]));
+  await drop('Thang khac.xlsx', pml(['HN5.NVL', '05/09/2026', 7]));
+  await drop('ghi chu.xlsx', [{name: 'Sheet1', rows: [{no: 1, cells: ['abc']}]}]);
+  await page.click('[data-action="folder"]');
+  await loaded('pml', 3);
+  await loaded('hd1', 2);
+  await loaded('hd2', 1);
+  assert.match(await row('pml'), /ReportPaymentList_NORTH\.xlsx/);
+  assert.match(await page.locator('.folder').innerText(), /Thư mục ZHN[\s\S]*3 file cho kỳ này/);
+  await page.click('[data-action="folder-files"]');
+  const list = await page.locator('.drawer .file-table').innerText();
+  assert.match(list, /Thang khac\.xlsx[\s\S]*Kỳ khác/);
+  assert.match(list, /ghi chu\.xlsx[\s\S]*Không phải nguồn/);
+  await page.click('.drawer [data-close]');
+
+  // A newer export takes over by itself when the user comes back, and one of the South is added to it.
+  await drop('ReportPaymentList_NORTH (1).xlsx', pml(['HN5.NVL', '05/10/2026', 1], ['HN5.NVL', '20/10/2026', 2], ['HN7.VQ', '06/10/2026', 1], ['HN7.VQ', '21/10/2026', 3]));
+  await back();
+  await loaded('pml', 4);
+  assert.doesNotMatch(await row('pml'), /NORTH\.xlsx/);
+  await drop('ReportPaymentList_SOUTH.xlsx', pml(['HCM1.DBP', '05/10/2026', 1]));
+  await back();
+  await loaded('pml', 5);
+  assert.deepEqual(errors, []);
+});
+
+test('nhớ thư mục sau khi tải lại trang, không tự đưa lại dữ liệu vừa bỏ', {skip, timeout: 60000}, async () => {
+  await page.reload();
+  await page.waitForSelector('.folder [data-action="folder-read"]');
+  assert.match(await page.locator('.folder').innerText(), /Thư mục ZHN/);
+  await loaded('pml', 5);
+  await page.click('[data-action="remove"][data-slot="pml"]');
+  await page.click('#confirm-yes');
+  await page.waitForFunction(() => document.querySelector('[data-slot="pml"] .pill').textContent === 'Chưa có');
+  await drop('RUN112.xlsx', glSheets([glRow('BRV1', day(3), 'Tuition by Card NVL', 100)]));
+  await back();
+  await page.waitForTimeout(500);
+  assert.match(await row('pml'), /Chưa có/);
+  assert.match(await page.locator('.folder').innerText(), /Tạm dừng tự đọc/);
+  await page.click('[data-action="folder-read"]');
+  await loaded('pml', 5);
+  await loaded('gl', 1);
+  assert.deepEqual(errors, []);
+});
+
+test('chọn nhiều file một lúc khi không dùng thư mục; file lỗi được chỉ rõ', {skip, timeout: 60000}, async () => {
+  const pick = async (selector, files) => {
+    const chooser = page.waitForEvent('filechooser');
+    await page.click(selector);
+    await (await chooser).setFiles(await Promise.all(files.map(async ([name, sheets]) => ({name, mimeType: 'application/octet-stream', buffer: Buffer.from(await bytesOf(sheets))}))));
+  };
+  await pick('[data-action="files"]', [['ctb AHN.xlsx', ctbSheets([ctbRow('BRV1', 'NVL0510202600000001')])], ['Book-Gift-PT Fee.xlsx', retailSheets([retailRow('HN5.NVL', '10/05/2026', 20, 90000, 'Tiền mặt')])],
+    ['sai.xlsx', pml(['HN5.NVL', '05/10/2026', 1, 'abc'])]]);
+  await page.waitForSelector('.drawer .file-table');
+  assert.match(await page.locator('.drawer .file-table').innerText(), /sai\.xlsx[\s\S]*số tiền không hợp lệ[\s\S]*Chưa đọc được/);
+  await page.click('.drawer [data-close]');
+  await loaded('ctb', 1);
+  await loaded('retail', 1);
+  await loaded('pml', 5);
+  // One source from two files, one for each region.
+  await pick('[data-action="file"][data-slot="ctb"]', [['ctb AHN.xlsx', ctbSheets([ctbRow('BRV1', 'NVL0510202600000001')])], ['ctb ATH.xlsx', ctbSheets([ctbRow('BRV2', 'TPU0510202600000001', 'TH0001.TPU')])]]);
+  await loaded('ctb', 2);
+  // What was chosen by hand stays until something newer than that reaches the folder.
+  await back();
+  await page.waitForTimeout(500);
+  assert.match(await row('ctb'), /ctb AHN\.xlsx, ctb ATH\.xlsx/);
+  for (const slot of ['pml', 'retail', 'ctb', 'hd1', 'gl']) {
+    await page.click('[data-action="ways"][data-slot="' + slot + '"]');
+    assert.ok(await page.locator('.drawer li').count() > 0, slot);
+    await page.click('.drawer [data-close]');
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('trang Nạp dữ liệu không có tiện ích vẫn vừa một màn hình', {skip, timeout: 30000}, async () => {
+  for (const [width, height] of [[1920, 945], [1366, 625], [1280, 585]]) {
+    await page.setViewportSize({width, height});
+    const over = await page.evaluate(() => [document.documentElement.scrollHeight > innerHeight, document.documentElement.scrollWidth > innerWidth, document.querySelector('#content').scrollHeight > document.querySelector('#content').clientHeight + 1]);
+    assert.deepEqual(over, [false, false, false], width + '×' + height);
+  }
+});

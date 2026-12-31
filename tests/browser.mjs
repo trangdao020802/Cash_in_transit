@@ -10,6 +10,11 @@ let playwright = null;
 try { playwright = createRequire(import.meta.url)('playwright'); } catch {}
 export const available = Boolean(playwright);
 
+// Opens Chromium the way it is on a computer that allows no extension.
+export const openPlain = (args, options = {}) => playwright.chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'zhn-profile-')), {
+  channel: 'chromium', headless: true, ignoreHTTPSErrors: true, acceptDownloads: true, ...options, args
+});
+
 // Opens Chromium with the packaged extension, exactly as a user would install it.
 export async function openBrowser(args, options = {}) {
   const extension = mkdtempSync(join(tmpdir(), 'zhn-extension-'));

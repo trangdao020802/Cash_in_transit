@@ -3,7 +3,7 @@ import {regions} from './centers.mjs';
 import {dateText, invoiceText, periodInfo, upper, words} from './domain.mjs';
 import {guideOf, whereText} from './guide.mjs';
 import {gapText} from './reconcile.mjs';
-import {hubChannel, hubVersion, openPages} from './hub-protocol.mjs';
+import {hubChannel, hubVersion, lateDays, openPages} from './hub-protocol.mjs';
 import {lateCenters, lateMessage} from './reports.mjs';
 
 const paths = {
@@ -32,8 +32,8 @@ const slots = {
   pml: {name: 'Payment List', from: 'Hub · Payment List', job: 'pml'},
   retail: {name: 'RT01', from: 'Hub · Báo cáo Đơn hàng và Thanh toán (bảng số 2)', job: 'retail'},
   ctb: {name: 'CTB', from: 'Hub · Daily Interface, AHN và ATH', job: 'ctb'},
-  hd1: {name: 'Hóa đơn bán ra · tài khoản 1', from: 'Công cụ Tải HĐ hàng loạt trên trang thuế', job: 'hd', other: 'hd2'},
-  hd2: {name: 'Hóa đơn bán ra · tài khoản 2', from: 'Công cụ Tải HĐ hàng loạt trên trang thuế', job: 'hd', other: 'hd1'},
+  hd1: {name: 'Hóa đơn bán ra · tài khoản 1', from: 'VNPT hoặc trang thuế', job: 'hd', other: 'hd2'},
+  hd2: {name: 'Hóa đơn bán ra · tài khoản 2', from: 'VNPT hoặc trang thuế', job: 'hd', other: 'hd1'},
   gl: {name: 'RUN112', from: 'File sổ GL tài khoản 112 · sheet RUN112, dữ liệu từ dòng 8'}
 };
 // Short names and what was left out of each source, for the page that shows the loaded rows.
@@ -50,6 +50,9 @@ const paymentFilters = {
 
 const ui = {view: null, busy: '', sheet: 'Card', filter: 'all', center: '', query: '', page: 1, journalPage: 1, journalTab: 'now', centerFilter: 'present', centerQuery: '', file: null, raw: {slot: 'pml', query: '', page: 1, turn: 0}};
 const hub = {version: '', old: false, job: null, stop: false, errors: {}, details: {}};
+// Without the extension every source comes from files: a folder the browser may read, or files picked by hand.
+const byFile = () => !hub.version && !hub.old;
+const folder = {state: '', seen: '', at: 0};
 
 /* Worker requests */
 const worker = new Worker('./worker.mjs', {type: 'module'});
@@ -183,6 +186,62 @@ function stopPull() {
   hub.job.finish(Error('Đã dừng.'));
 }
 
+/* Folder of exported files */
+const sheetName = /^(?!~\$|\.).+\.(?:xlsx|xlsm|csv|tsv|zip)$/i;
+
+async function folderFiles(handle) {
+  const files = [];
+  for await (const entry of handle.values()) {
+    if (entry.kind !== 'file' || !sheetName.test(entry.name)) continue;
+    // A file can be renamed or removed while the folder is being listed.
+    const file = await entry.getFile().catch(() => null);
+    if (file?.size) files.push(file);
+  }
+  return files;
+}
+
+// Reads the folder again. Without `force` this happens by itself whenever the user comes back to the
+// page, and does nothing while the folder and the period are the same as last time.
+async function readFolder(force = false) {
+  const handle = ui.view?.folder;
+  if (!handle || !byFile() || ui.busy || folder.reading) return;
+  folder.reading = true;
+  try {
+    const before = folder.state;
+    folder.state = await handle.queryPermission({mode: 'read'});
+    if (folder.state !== before && route() === 'load') render();
+    if (folder.state !== 'granted') return;
+    const files = await folderFiles(handle), {period} = ui.view;
+    const seen = period + '\n' + files.map(file => [file.name, file.size, file.lastModified].join('|')).sort().join('\n');
+    if (!force && seen === folder.seen) return;
+    Object.assign(folder, {seen, at: Date.now()});
+    if (await change('gather', {files, force}, 'Đang đọc thư mục ' + handle.name) !== true) folder.seen = '';
+  } catch {
+    folder.seen = '';
+    announce('Không đọc được thư mục ' + handle.name + '. Chọn lại thư mục, hoặc bấm Chọn nhiều file.', true);
+  } finally {
+    folder.reading = false;
+  }
+}
+
+async function pickFolder() {
+  let handle;
+  try {
+    handle = await window.showDirectoryPicker({id: 'zhn', mode: 'read'});
+  } catch {
+    return announce('Chưa chọn được thư mục. Nếu máy không cho chọn, bấm Chọn nhiều file.', true);
+  }
+  if (await change('folder', {handle}, 'Đang mở thư mục ' + handle.name) === true) await readFolder(true);
+}
+
+// Chrome shows its question only right after a click.
+async function allowFolder() {
+  folder.state = await ui.view.folder.requestPermission({mode: 'read'}).catch(() => 'denied');
+  if (folder.state === 'granted') return readFolder(true);
+  render();
+  announce('Chrome chưa cho đọc thư mục này. Bấm lại và chọn Cho phép, hoặc bấm Chọn nhiều file.', true);
+}
+
 /* Shared pieces */
 const route = () => Object.hasOwn(names, location.hash.slice(1)) ? location.hash.slice(1) : 'load';
 const button = (label, action, {tone = 'secondary', glyph: name = '', disabled = false, data = {}} = {}) => '<button type="button" class="button ' + tone + '" data-action="' + action + '"' +
@@ -212,7 +271,7 @@ function pager(count, page, size, action) {
 }
 
 const emptyResult = () => '<section class="panel empty"><strong>' + (ui.view.problem ? 'Chưa đối soát được' : 'Chưa có Payment List của kỳ này') + '</strong>' +
-  esc(ui.view.problem || 'Lấy dữ liệu từ Hub hoặc chọn file trước.') + '<br><a class="button primary" href="#load">Nạp dữ liệu</a></section>';
+  esc(ui.view.problem || 'Nạp Payment List trước rồi quay lại trang này.') + '<br><a class="button primary" href="#load">Nạp dữ liệu</a></section>';
 
 /* Load page */
 function centerPicker() {
@@ -221,6 +280,45 @@ function centerPicker() {
     '<div class="center-options"><input type="search" data-input="picker" placeholder="Tìm center" aria-label="Tìm center"><fieldset aria-label="Center">' + all.map(code => '<label data-code="' + esc(code) + '"><input type="checkbox" name="center" value="' + esc(code) + '"' +
       (chosen.has(code) ? ' checked' : '') + '>' + esc(code) + '</label>').join('') + '</fieldset><div class="button-row">' + button('Bỏ chọn', 'centers-none', {tone: 'ghost'}) + button('Chọn tất cả', 'centers-all', {tone: 'ghost'}) +
     button('Xong', 'centers-done', {tone: 'primary'}) + '</div></div></details>';
+}
+
+// How to get the file of each source, with the dates of the open period.
+function waysOf(slot) {
+  const info = periodInfo(ui.view.period), from = dateText(info.start), to = dateText(info.end - 1), {job} = slots[slot];
+  return {
+    pml: [['Hub · F.03 - Payment list', 'pml', ['Chọn Region, Center và Invoice date ' + from + ' đến ' + to + ', rồi bấm Search.', 'Bấm Export. File có tên dạng ReportPaymentList_….xlsx.', 'Không cần lọc Paid, web tự bỏ hóa đơn Adjusted và Cancelled.']]],
+    retail: [['Hub · RT01, bảng số 2', 'retail', ['Chọn cùng vùng và ngày như Payment List: ' + from + ' đến ' + to + '.', 'Tải file Excel của báo cáo. File có tên dạng Book-Gift-PT Fee_….xlsx.']]],
+    ctb: [['Hub · Daily Interface', 'sun', ['Chọn loại CashToBank, ngày ' + from + ' đến ' + dateText(info.end + lateDays - 1) + ', để có cả BR về ' + lateDays + ' ngày đầu tháng sau.', 'Tải file Excel cho cả AHN và ATH. Tải riêng từng vùng cũng được.']]],
+    hd: [['Cách 1: VNPT', '', ['Mở trang VNPT của từng tài khoản và tải báo cáo chi tiết hóa đơn từ ' + from + ' đến ' + to + '.', 'File có tên dạng BaoCaoChiTietHoaDon.xlsx. Mỗi tài khoản một file.']],
+      ['Cách 2: trang thuế', 'tax', ['Vào tra cứu hóa đơn điện tử bán ra, chọn ngày lập ' + from + ' đến ' + to + ', rồi bấm Tìm kiếm.', 'Bấm nút Xuất hóa đơn, bên phải hình máy in, và gõ captcha. File có tên DANH SÁCH HÓA ĐƠN.xlsx.',
+        'Nạp xong, so số dòng trên web với số kết quả trang thuế báo.']]]
+  }[job] ?? [['Sổ GL tài khoản 112', '', ['Chọn file có sheet RUN112, tiêu đề ở dòng 7 và dữ liệu từ dòng 8.']]];
+}
+const waysText = slot => waysOf(slot).map(([title, page, steps]) => '<div class="detail-card guide"><h3>' + esc(title) + '</h3><ol>' + steps.map(step => '<li>' + esc(step) + '</li>').join('') + '</ol>' +
+  (page ? '<a class="source-open" href="' + openPages[page].url + '" target="_blank" rel="noopener">' + esc(openPages[page].label) + '</a>' : '') + '</div>').join('');
+
+const fileStates = {used: ['green', 'Đang dùng'], kept: ['neutral', 'Bạn đã chọn file khác'], old: ['neutral', 'Có file mới hơn'], other: ['neutral', 'Kỳ khác'], mixed: ['neutral', 'File tổng hợp, không dùng'], none: ['neutral', 'Không phải nguồn'], error: ['red', 'Chưa đọc được']};
+function filesDetail() {
+  const {files, period} = ui.view;
+  openDrawer('Các file cho kỳ ' + periodInfo(period).label, '<div class="detail-card">' + (files.length ? table(['File', 'Loại', 'Trạng thái'], files.map(file => '<tr><td>' + esc(file.name) + '<small>' + stamp(file.time) + '</small>' + (file.detail ? '<small class="negative">' + esc(file.detail) + '</small>' : '') +
+    '</td><td>' + esc(file.label || '—') + '</td><td>' + pill(...fileStates[file.state]) + '</td></tr>'), {className: 'file-table', label: 'Các file trong thư mục'}) : '<p>Chưa đọc file Excel hoặc CSV nào.</p>') + '</div>');
+}
+function folderHelp() {
+  openDrawer('Dùng một thư mục', '<div class="detail-card guide"><h3>Làm một lần</h3><ol><li>Tạo một thư mục, ví dụ ZHN nằm trong Downloads. Chrome thường không cho chọn thẳng thư mục Downloads.</li><li>Bấm Chọn thư mục và chọn thư mục đó.</li>' +
+    '<li>Để file tải về đúng chỗ: trong Chrome, mở Cài đặt, mục Tệp đã tải xuống, bật Hỏi vị trí lưu từng tệp trước khi tải xuống.</li></ol></div>' +
+    '<div class="detail-card guide"><h3>Mỗi lần có số liệu mới</h3><ol><li>Xuất file từ Hub, VNPT hoặc trang thuế và lưu vào thư mục đó. Không cần đổi tên file.</li><li>Quay lại trang này. Web tự đọc file mới, nhận loại file và lấy bản mới nhất của kỳ đang mở.</li></ol></div>' +
+    '<div class="detail-card"><h3>Lấy file từng nguồn</h3><div class="button-row">' + ['pml', 'retail', 'ctb', 'hd1', 'gl'].map(slot => button(slot === 'hd1' ? 'Hóa đơn bán ra' : slots[slot].name, 'ways', {tone: 'ghost', data: {slot}})).join('') + '</div></div>');
+}
+
+function folderBar(locked) {
+  const {folder: handle, files, hold} = ui.view, many = tone => button('Chọn nhiều file', 'files', {tone, glyph: 'upload', disabled: locked});
+  if (!window.showDirectoryPicker) return '<div class="folder"><span>Trình duyệt này không đọc được thư mục.</span>' + many('primary') + '</div>';
+  if (!handle) return '<div class="folder"><button type="button" class="button ghost" data-action="folder-help">Cách làm</button>' + many('secondary') + button('Chọn thư mục', 'folder', {tone: 'primary', disabled: locked}) + '</div>';
+  const used = files.filter(file => file.state === 'used').length, wrong = files.filter(file => file.state === 'error').length;
+  const line = folder.state !== 'granted' ? 'Chrome cần bạn cho phép đọc lại' : hold ? 'Tạm dừng tự đọc vì bạn vừa bỏ dữ liệu' : used + ' file cho kỳ này' + (wrong ? ' · ' + wrong + ' file lỗi' : '') + (folder.at ? ' · đọc lúc ' + stamp(folder.at).split(' ')[0] : '');
+  return '<div class="folder"><span><strong>Thư mục ' + esc(handle.name) + '</strong><small' + (wrong ? ' class="negative"' : '') + '>' + esc(line) + '</small></span>' + many('ghost') + button('Đổi thư mục', 'folder', {tone: 'ghost', disabled: locked}) +
+    (folder.state !== 'granted' ? button('Cho phép đọc thư mục', 'folder-allow', {tone: 'primary', disabled: locked})
+      : button('Xem các file', 'folder-files', {tone: 'ghost'}) + button('Đọc lại thư mục', 'folder-read', {tone: 'primary', glyph: 'sync', disabled: locked})) + '</div>';
 }
 
 function sourceRow(slot) {
@@ -233,8 +331,8 @@ function sourceRow(slot) {
   const locked = Boolean(hub.job) || Boolean(ui.busy);
   return '<div class="source-line" data-slot="' + slot + '"><div class="source-name"><strong>' + esc(name) + '</strong><small>' + detail + '</small></div><div>' + state + '</div>' +
     '<div class="source-count">' + (meta ? '<strong>' + number.format(meta.count) + ' dòng</strong>' + (slot === 'ctb' ? '' : '<small>' + number.format(meta.total) + ' đ</small>') : '') + '</div><div class="button-row">' +
-    (active ? button('Dừng', 'stop') : (job ? button(meta ? 'Lấy lại' : 'Lấy từ web', 'pull', {glyph: 'sync', disabled: locked || !hub.version || hub.old, data: {slot}}) : '') +
-      button('Chọn file', 'file', {tone: job ? 'ghost' : 'secondary', glyph: 'upload', disabled: locked, data: {slot}}) + (meta ? '<button type="button" class="icon-button" data-action="remove" data-slot="' + slot + '" aria-label="Bỏ ' + esc(name) + '"' + (locked ? ' disabled' : '') + '>' + icon('x') + '</button>' : '')) +
+    (active ? button('Dừng', 'stop') : (byFile() ? button('Cách lấy file', 'ways', {tone: 'ghost', data: {slot}}) : job ? button(meta ? 'Lấy lại' : 'Lấy từ web', 'pull', {glyph: 'sync', disabled: locked || !hub.version || hub.old, data: {slot}}) : '') +
+      button('Chọn file', 'file', {tone: job && !byFile() ? 'ghost' : 'secondary', glyph: 'upload', disabled: locked, data: {slot}}) + (meta ? '<button type="button" class="icon-button" data-action="remove" data-slot="' + slot + '" aria-label="Bỏ ' + esc(name) + '"' + (locked ? ' disabled' : '') + '>' + icon('x') + '</button>' : '')) +
     '</div>' + (error && !active ? '<div class="source-error"><p>' + esc(error) + '</p>' + (hub.details[slot] ? '<details><summary>Chi tiết kỹ thuật</summary><code>' + esc(hub.details[slot]) + '</code></details>' : '') + '</div>' : '') + (meta?.notes?.length && !active ? '<p class="source-note">' + esc(meta.notes.join(' ')) + '</p>' : '') + '</div>';
 }
 
@@ -248,13 +346,13 @@ function setup() {
 
 function renderLoad() {
   const {settings, period, directory, result} = ui.view, info = periodInfo(period), scheduled = directory.filter(center => center.cashDays).length, locked = Boolean(hub.job) || Boolean(ui.busy);
-  const ready = hub.version && !hub.old;
-  return heading('Nạp dữ liệu', 'Chọn kỳ, vùng và center, rồi lấy dữ liệu từ web. RUN112 nạp bằng file.', result ? '<a class="button primary" href="#result">Xem kết quả</a>' : '') +
+  const ready = hub.version && !hub.old, manual = byFile();
+  return heading('Nạp dữ liệu', manual ? 'Chọn kỳ và thư mục chứa các file đã xuất. Có file mới thì quay lại trang này, web tự đọc.' : 'Chọn kỳ, vùng và center, rồi lấy dữ liệu từ web. RUN112 nạp bằng file.', result ? '<a class="button primary" href="#result">Xem kết quả</a>' : '') +
     (ui.view.stored ? '' : notes(['Trình duyệt không cho lưu dữ liệu. Tải lại trang sẽ phải nạp lại từ đầu.'])) + (ui.view.problem ? notes([ui.view.problem]) : '') +
     '<section class="panel scope"><div class="scope-fields"><label class="field">Kỳ<input type="month" data-input="period" value="' + period + '" min="2020-01" max="2099-12"' + (locked ? ' disabled' : '') + '></label>' +
-    '<label class="field">Vùng<select data-input="region"' + (locked ? ' disabled' : '') + '>' + Object.entries(regions).map(([key, {label}]) => '<option value="' + key + '"' + (key === settings.region ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>' +
-    '<div class="field"><span>Center</span>' + centerPicker() + '</div><div class="field"><span>Ngày</span><span class="scope-dates">' + dateText(info.start) + ' – ' + dateText(info.end - 1) + '</span></div></div>' +
-    button('Lấy Payment List, RT01, CTB', 'pull-all', {tone: 'primary', glyph: 'sync', disabled: locked || !ready || !settings.centers.length}) + '</section>' + (ready ? '' : setup()) +
+    (manual ? '' : '<label class="field">Vùng<select data-input="region"' + (locked ? ' disabled' : '') + '>' + Object.entries(regions).map(([key, {label}]) => '<option value="' + key + '"' + (key === settings.region ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>' +
+    '<div class="field"><span>Center</span>' + centerPicker() + '</div>') + '<div class="field"><span>Ngày</span><span class="scope-dates">' + dateText(info.start) + ' – ' + dateText(info.end - 1) + '</span></div></div>' +
+    (manual ? folderBar(locked) : button('Lấy Payment List, RT01, CTB', 'pull-all', {tone: 'primary', glyph: 'sync', disabled: locked || !ready || !settings.centers.length})) + '</section>' + (ready || manual ? '' : setup()) +
     '<section class="panel fill source-lines" aria-label="Nguồn dữ liệu">' + Object.keys(slots).map(sourceRow).join('') + '</section>' +
     '<section class="panel load-tools"><div class="book"><strong>Danh mục center</strong><span title="Chọn file Center, file lịch nộp tiền mặt hoặc workbook Tiền đang chuyển">Web đã ghi nhớ mã và tài khoản của ' + directory.length +
     ' center, ' + (scheduled ? 'lịch nộp tiền mặt của ' + scheduled + ' center' : 'chưa có lịch nộp tiền mặt') + '. Chỉ chọn file khi danh mục hoặc lịch đổi.</span>' + button('Cập nhật từ file', 'workbook', {glyph: 'upload', disabled: locked}) + '</div>' + (ready ? setup() : '') +
@@ -264,7 +362,7 @@ function renderLoad() {
 /* Source data page */
 function renderData() {
   const loaded = Object.keys(slots).filter(slot => ui.view.slots[slot]), title = 'Dữ liệu gốc kỳ ' + periodInfo(ui.view.period).label;
-  if (!loaded.length) return heading(title) + '<section class="panel empty"><strong>Chưa có dữ liệu của kỳ này</strong>Lấy dữ liệu từ web hoặc chọn file trước.<br><a class="button primary" href="#load">Nạp dữ liệu</a></section>';
+  if (!loaded.length) return heading(title) + '<section class="panel empty"><strong>Chưa có dữ liệu của kỳ này</strong>Nạp dữ liệu trước rồi quay lại trang này.<br><a class="button primary" href="#load">Nạp dữ liệu</a></section>';
   if (!loaded.includes(ui.raw.slot)) Object.assign(ui.raw, {slot: loaded[0], query: '', page: 1});
   const [name, about] = sourceTabs[ui.raw.slot];
   return heading(title, 'Các dòng web đã nạp và đang dùng để đối soát, chỉ để xem.') + '<section class="panel fill"><div class="tab-row">' +
@@ -288,7 +386,8 @@ async function showRaw() {
   try {
     const {value} = await ask('raw', {slot, query, page}), {columns, rows, links, bare, count, size} = value;
     if (turn === ui.raw.turn) ui.raw.page = value.page;
-    markup = (bare ? notes([number.format(bare) + (slot === 'retail' ? ' mã phiếu' : ' mã hợp đồng') + ' chưa có link. Lấy lại ' + sourceTabs[slot][0] + ' từ web bằng tiện ích ' + hubVersion + '; mã nào vẫn thiếu thì lý do ghi ở trang Nạp dữ liệu.']) : '') +
+    // An exported file never carries the links, so only a report read from the Hub is worth another try.
+    markup = (bare && ui.view.slots[slot]?.origin === 'web' && !byFile() ? notes([number.format(bare) + (slot === 'retail' ? ' mã phiếu' : ' mã hợp đồng') + ' chưa có link. Lấy lại ' + sourceTabs[slot][0] + ' từ web bằng tiện ích ' + hubVersion + '; mã nào vẫn thiếu thì lý do ghi ở trang Nạp dữ liệu.']) : '') +
       (rows.length ? table(columns.map(column => esc(column.name)), rows.map(row => '<tr>' + row.map((item, index) => rawCell(columns[index], item, links)).join('') + '</tr>'), {className: 'raw-table', label: sourceTabs[slot][0]})
         : '<div class="empty"><strong>Không có dòng phù hợp</strong>' + (query ? 'Đổi nội dung tìm để xem dòng khác.' : '') + '</div>') + pager(count, value.page, size, 'raw-page');
   } catch (error) {
@@ -575,12 +674,25 @@ const setCenters = centers => {
 };
 const chosenCenters = () => [...content.querySelectorAll('[name="center"]:checked')].map(input => input.value);
 
+function chooseFile(target, accept, multiple) {
+  ui.file = target;
+  Object.assign(fileInput, {accept, multiple});
+  fileInput.click();
+}
+
 const handlers = {
   'pull-all': () => pull(['pml', 'retail', 'ctb']),
   pull: ({slot}) => pull([slot]),
   stop: stopPull,
-  file({slot}) { ui.file = slot; fileInput.accept = sheetFile + (slots[slot].job === 'hd' ? ',.zip' : ''); fileInput.click(); },
-  workbook() { ui.file = 'workbook'; fileInput.accept = '.xlsm,.xlsx'; fileInput.click(); },
+  file: ({slot}) => chooseFile(slot, sheetFile + (slots[slot].job === 'hd' ? ',.zip' : ''), slot !== 'gl'),
+  files: () => chooseFile('many', sheetFile + ',.zip', true),
+  workbook: () => chooseFile('workbook', '.xlsm,.xlsx', false),
+  ways: ({slot}) => openDrawer('Cách lấy file ' + slots[slot].name.split(' · ')[0], waysText(slot)),
+  folder: pickFolder,
+  'folder-allow': allowFolder,
+  'folder-read': () => readFolder(true),
+  'folder-files': filesDetail,
+  'folder-help': folderHelp,
   async remove({slot}) {
     if (await confirmAction('Bỏ ' + slots[slot].name + '?', 'Dữ liệu này sẽ được gỡ khỏi kỳ ' + periodInfo(ui.view.period).label + '. Các lựa chọn ghép BR vẫn được giữ.', 'Bỏ dữ liệu')) {
       hub.errors[slot] = '';
@@ -662,12 +774,17 @@ document.addEventListener('input', ({target}) => {
 document.addEventListener('change', async ({target}) => {
   const {input: kind, business, code, field} = target.dataset;
   if (target === fileInput) {
-    const [file] = fileInput.files, slot = ui.file;
+    const files = [...fileInput.files], [file] = files, slot = ui.file;
     fileInput.value = '';
     if (!file) return;
+    if (slot === 'many') {
+      await change('gather', {files, force: true, origin: 'file'}, 'Đang đọc ' + files.length + ' file');
+      if (ui.view.files.some(item => item.state === 'error')) filesDetail();
+      return;
+    }
     if (slot === 'workbook') return void change('workbook', {file}, 'Đang đọc ' + file.name);
     hub.errors[slot] = '';
-    const done = await change('source', {slot, file}, 'Đang đọc ' + file.name);
+    const done = await change('source', {slot, files}, 'Đang đọc ' + files.map(item => item.name).join(', '));
     if (done instanceof Error) { hub.errors[slot] = done.message; render(); }
   } else if (kind === 'period') {
     if (/^20\d\d-\d\d$/.test(target.value)) {
@@ -675,6 +792,7 @@ document.addEventListener('change', async ({target}) => {
       Object.assign(ui, {center: '', query: '', page: 1, journalPage: 1, journalTab: 'now'});
       Object.assign(ui.raw, {query: '', page: 1});
       await change('open', {period: target.value}, 'Đang mở kỳ');
+      await readFolder();
     } else target.value = ui.view.period;
   } else if (kind === 'region') {
     ui.view.settings.region = target.value;
@@ -692,6 +810,10 @@ window.addEventListener('hashchange', () => {
   content.focus({preventScroll: true});
   window.scrollTo(0, 0);
 });
+// Coming back from the tab where a report was exported is the moment to look for new files.
+for (const [target, type] of [[window, 'focus'], [document, 'visibilitychange']]) {
+  target.addEventListener(type, () => { if (document.visibilityState === 'visible' && !drawer.open) readFolder(); });
+}
 window.addEventListener('beforeunload', event => { if (hub.job) event.preventDefault(); });
 
 try {
@@ -701,6 +823,8 @@ try {
   post('probe');
   // An installed 1.x extension answers only on its own channel.
   window.postMessage({channel: 'zhn-hub/v1', direction: 'site', type: 'probe'}, location.origin);
+  // An installed extension has answered by then; without one the folder is read right away.
+  setTimeout(readFolder, 600);
 } catch (error) {
   content.innerHTML = '<div class="empty"><strong>Trang chưa mở được</strong>' + esc(error.message) + '</div>';
 }

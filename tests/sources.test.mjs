@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {builtDirectory} from '../dist/center-directory.mjs';
 import {regions} from '../dist/centers.mjs';
-import {mergeInvoices, pmlColumns, readDirectory} from '../dist/sources.mjs';
+import {joinSources, mergeInvoices, pmlColumns, readDirectory} from '../dist/sources.mjs';
 import {readSheets} from '../dist/workbook.mjs';
 import {workbook} from '../dist/xlsx-export.mjs';
 import {day, hdRow, hdSheets, glRow, glSheets, pmlRow, pmlSheets, read, retailRow, retailSheets, ctbRow, ctbSheets} from './fixtures.mjs';
@@ -74,6 +74,34 @@ test('bảng kê của công cụ tải hóa đơn: nhận bán ra, từ chối 
   assert.deepEqual([row.number, row.date, row.total, row.status, row.company, row.buyer], [12, day(2), 100, 'Đã hủy', 'Công ty A', 'An']);
   assert.throws(() => read('hd', list('Bảng kê hóa đơn', line('Mua vào', 'Hóa đơn mới'))), /mua vào/);
   assert.equal(read('hd', [...list('Bảng kê mua vào', line('Mua vào', 'Hóa đơn mới')), ...list('Bảng kê bán ra', line('Bán ra', 'Hóa đơn mới'))]).sheet, 'Bảng kê bán ra');
+});
+
+// The headings follow the tax portal's on-screen table and the usual shape of its export; no real file has been seen yet.
+const portalHeads = ['STT', 'Ký hiệu mẫu số', 'Ký hiệu hóa đơn', 'Số hóa đơn', 'Ngày lập', 'MST người bán/MST người xuất hàng', 'Tên người bán/Tên người xuất hàng',
+  'MST người mua/MST người nhận hàng', 'Tên người mua/Tên người nhận hàng', 'Tổng tiền chưa thuế', 'Tổng tiền thuế', 'Tổng tiền chiết khấu thương mại', 'Tổng tiền phí',
+  'Tổng tiền thanh toán', 'Đơn vị tiền tệ', 'Tỷ giá', 'Trạng thái hóa đơn', 'Kết quả kiểm tra hóa đơn'];
+const portal = (heads, ...lines) => [{name: 'Sheet1', rows: [['DANH SÁCH HÓA ĐƠN'], ['Từ ngày 01/10/2026 đến ngày 31/10/2026'], heads, ...lines].map((cells, index) => ({no: index + 4, cells}))}];
+const portalLine = (number, state) => [number, 1, 'C26TVL', number, '02/10/2026', '0101000001', 'Công ty A', '', 'An', 90, 10, '', '', 100, 'VND', 1, state, 'Đã cấp mã hóa đơn'];
+
+test('file từ nút Xuất hóa đơn của trang thuế: đúng số tiền, tên và trạng thái', () => {
+  const rows = read('hd', portal(portalHeads, portalLine(12, 'Hóa đơn mới'), portalLine(13, 'Hóa đơn đã bị hủy'), portalLine(14, 'Hóa đơn đã bị thay thế'), portalLine(15, 'Hóa đơn điều chỉnh'))).rows;
+  assert.deepEqual(rows.map(row => row.status), ['Hóa đơn gốc', 'Đã hủy', 'Bị thay thế', 'Hóa đơn điều chỉnh']);
+  assert.deepEqual([rows[0].number, rows[0].form, rows[0].series, rows[0].date, rows[0].total, rows[0].company, rows[0].buyer], [12, '1', 'C26TVL', day(2), 100, 'Công ty A', 'An']);
+  assert.deepEqual([rows[0].raw[13], rows[0].raw[14]], [90, 10]);
+  // A heading that is not known yet is named together with the ones that are there.
+  assert.throws(() => read('hd', portal(portalHeads.map(name => name === 'Tổng tiền thanh toán' ? 'Thành tiền' : name), portalLine(12, 'Hóa đơn mới'))),
+    /thiếu cột Tổng tiền hóa đơn\. Dòng này đang có các cột: STT, Ký hiệu mẫu số.*Thành tiền/);
+});
+
+test('nhiều file của một nguồn được gộp, dòng trùng giữa các file chỉ tính một lần', () => {
+  const row = (center, invoice, no) => pmlRow(center, '05/10/2026', invoice, 1000000, 'Cash', '', {'No.': no});
+  const north = read('pml', pmlSheets([row('HN5.NVL', 1, 1), row('HN7.VQ', 1, 2)])), again = read('pml', pmlSheets([row('HN7.VQ', 1, 1), row('HCM1.DBP', 1, 2)]));
+  const joined = joinSources([north, again]);
+  assert.deepEqual(joined.rows.map(item => item.center), ['HN5.NVL', 'HN7.VQ', 'HCM1.DBP']);
+  assert.match(joined.notes.at(-1), /bỏ 1 dòng trùng/);
+  // Two equal lines inside one file are two sales.
+  const sale = retailRow('HN5.NVL', '10/05/2026', 20, 90000, 'Tiền mặt'), twice = read('retail', retailSheets([sale, sale]));
+  assert.equal(joinSources([twice, read('retail', retailSheets([sale]))]).rows.length, 2);
 });
 
 test('RUN112 chỉ giữ BR Nợ 112 học phí từ đầu kỳ', () => {

@@ -22,6 +22,7 @@ export const openPages = Object.freeze({
   hub: {label: 'Mở Hub', url: hubOrigin + '/'},
   pml: {label: 'Mở Payment List', url: hubOrigin + paymentPath},
   retail: {label: 'Mở RT01', url: retailOrigin + retailPath},
+  sun: {label: 'Mở Daily Interface', url: hubOrigin + sunPath},
   tax: {label: 'Mở trang thuế', url: taxOrigin + '/'}
 });
 
