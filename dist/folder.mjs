@@ -1,10 +1,10 @@
-import {dayOf, isSharedSeries, periodInfo, sharedCenter, upper} from './domain.mjs';
+import {dayOf, isSharedSeries, periodInfo, push, sharedCenter, upper, words} from './domain.mjs';
 import {lateDays} from './hub-protocol.mjs';
-import {locateSource, readSource, sourceKinds} from './sources.mjs';
+import {locateSource, readSource, sourceKinds, sourceLabel} from './sources.mjs';
 
 // What is remembered about a file is dropped when this number changes. Raise it with every change
 // to how a file is recognized or read.
-export const lookVersion = 2;
+export const lookVersion = 3;
 
 // Files of one source share the work by these: a newer file replaces an older one only for the
 // centers, invoice series or regions that it holds itself.
@@ -18,13 +18,23 @@ const shares = {
 export const shareOf = (kind, row) => shares[kind](row);
 const cellOf = (kind, row) => shareOf(kind, row) + '\t' + (kind === 'gl' ? 0 : dayOf(row.date));
 
+// The sources whose table is in a file, by the columns of the table and never by the name of the file.
+export const kindsIn = sheets => sourceKinds.filter(kind => {
+  try { return Boolean(locateSource(kind, sheets).sheet); } catch { return false; }
+});
+
+// The source that an unknown file looks most like, when at least half of the needed columns are there.
+function nearest(sheets) {
+  const likeness = ({score = 0, missing = []}) => score / (score + missing.length || 1);
+  const [close] = sourceKinds.filter(kind => kind !== 'gl').map(kind => ({kind, ...locateSource(kind, sheets).hint})).sort((a, b) => likeness(b) - likeness(a));
+  return likeness(close) >= 0.5 ? {near: 'Giống ' + sourceLabel(close.kind) + ' nhất, nhưng thiếu cột ' + close.missing.join(', ') + '.'} : {};
+}
+
 // Tells what a file holds for a period: its kind, its rows, and one cell for every share and day in it.
 // `other` marks a file of another period, `mixed` a workbook that already gathers several sources.
 export function inspect(sheets, period, name) {
-  const kinds = sourceKinds.filter(kind => {
-    try { return Boolean(locateSource(kind, sheets).sheet); } catch { return false; }
-  });
-  if (kinds.length !== 1) return kinds.length ? {mixed: true} : {};
+  const kinds = kindsIn(sheets);
+  if (kinds.length !== 1) return kinds.length ? {mixed: true} : nearest(sheets);
   const [kind] = kinds, info = periodInfo(period);
   let source;
   try {
@@ -57,3 +67,23 @@ export function choose(files) {
 }
 
 export const keepCells = (source, cells) => ({...source, rows: source.rows.filter(row => cells.has(cellOf(source.kind, row)))});
+
+// The place of the branch that sells on an invoice, '' for the head office. VNPT and the tax portal
+// write the same name in different cases, and only VNPT puts "Chi nhánh" in front.
+export function branchOf(company) {
+  const name = words(company);
+  return name.match(/ tai (?:tinh |thanh pho |tp )?(.+)$/)?.[1] ?? (name.startsWith('chi nhanh') ? name : '');
+}
+
+// Divides invoice files between the free slots, one seller to a slot: the head office belongs to account 1
+// and a branch to account 2. Returns [[slot, files]].
+export function assign(files, free) {
+  const sellers = new Map(), size = list => list.reduce((sum, {source}) => sum + source.rows.length, 0);
+  for (const file of files) {
+    const names = new Set(file.source.rows.map(row => branchOf(row.company)));
+    push(sellers, names.size === 1 ? [...names][0] : '', file);
+  }
+  const groups = [...sellers].sort(([a, one], [b, two]) => Boolean(a) - Boolean(b) || size(two) - size(one));
+  const open = groups.length === 1 && groups[0][0] ? free.slice(-1) : free;
+  return open.map((slot, index) => [slot, (index === open.length - 1 ? groups.slice(index) : groups.slice(index, index + 1)).flatMap(([, list]) => list)]).filter(([, list]) => list.length);
+}

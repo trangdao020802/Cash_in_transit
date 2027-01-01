@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import {after, before, test} from 'node:test';
-import {choose, inspect} from '../dist/folder.mjs';
+import {assign, branchOf, choose, inspect} from '../dist/folder.mjs';
 import {ctbColumns} from '../dist/sources.mjs';
 import {workbook} from '../dist/xlsx-export.mjs';
 import {available, openPlain, site} from './browser.mjs';
-import {ctbFull, ctbLine, ctbRow, ctbSheets, day, glRow, glSheets, hdRow, hdSheets, period, pmlRow, pmlSheets, retailRow, retailSheets} from './fixtures.mjs';
+import {ctbFull, ctbLine, ctbRow, ctbSheets, day, glRow, glSheets, hdRow, hdSheets, headOffice, period, pmlRow, pmlSheets, retailRow, retailSheets, savedInvoices, savedPayments, savedRetail, thanhHoa} from './fixtures.mjs';
 import {mockWeb} from './mock-web.mjs';
 
 const look = (sheets, at = period) => inspect(sheets, at, 'x');
@@ -40,6 +40,38 @@ test('lấy file mới nhất, file cũ chỉ bù phần file mới không có',
   assert.deepEqual(used([full, one]), [['mot center', ['HN7.VQ', 'HN7.VQ']], ['cu', ['HN5.NVL', 'HN5.NVL']]]);
   const half = file('nua sau', 4, pml(['HN5.NVL', '16/10/2026', 3], ['HN5.NVL', '30/10/2026', 2]));
   assert.deepEqual(used([full, half]).map(([name, cells]) => [name, cells.length]), [['nua sau', 2], ['cu', 2]]);
+});
+
+test('file tải tay có cấu trúc khác bản lấy từ web vẫn được nhận ra và đọc đúng', () => {
+  const payments = look(savedPayments([pmlRow('HN5.NVL', '05/10/2026', 1, 3000000, 'Cash'), pmlRow('TH01.TPU', '06/10/2026', 2, 500000, 'Cash', '', {'Status E-invoice': 'Adjusted'})]));
+  assert.deepEqual([payments.kind, payments.source.rows.map(row => [row.center, row.invoice, row.amount])], ['pml', [['HN5.NVL', 1, 3000000]]]);
+  // The orders are listed twice in the file, and only the second list holds amounts.
+  const retail = look(savedRetail([{center: 'HN5.NVL', date: '10/01/2026', order: 'DH1', invoice: '0000077', amount: 45000, method: 'Tiền mặt'}, {center: 'TH01.TPU', date: '10/16/2026', order: 'DH2', amount: 0}]));
+  assert.deepEqual([retail.kind, retail.source.rows.map(row => [row.order, row.invoice, row.date, row.amount, row.method])], ['retail', [['DH1', 77, day(1), 45000, 'Tiền mặt'], ['DH2', 0, day(16), 0, '']]]);
+  const invoices = look(savedInvoices(thanhHoa, [['C26TTP', 12, '15/10/2026', 4200000], ['C26TTP', 11, '01/10/2026', 500000]]));
+  assert.deepEqual([invoices.kind, invoices.source.rows.map(row => [row.series, row.number, row.date, row.total, row.status])], ['hd', [['C26TTP', 12, day(15), 4200000, 'Hóa đơn gốc'], ['C26TTP', 11, day(1), 500000, 'Hóa đơn gốc']]]);
+  const ctb = look(ctbFull([ctbLine('BRV1', 'NVL0510202600000001'), ctbLine('BRV2', 'NVL0110202600000002', {Period: 102026, T_DATE: 1102026, BASE_AMOUNT: 5000})]));
+  assert.deepEqual([ctb.kind, ctb.source.rows.map(row => [row.ref, row.date, row.raw[1], row.raw[18]])], ['ctb', [['BRV1', day(5), '0102026', 12345000], ['BRV2', day(1), '0102026', 5000]]]);
+});
+
+test('file không nhận ra thì nói giống nguồn nào nhất và thiếu cột gì', () => {
+  const cut = ctbFull([ctbLine('BRV1', 'NVL0510202600000001')]).map(({name, rows}) => ({name, rows: rows.map(({no, cells}) => ({no, cells: cells.slice(0, 26)}))}));
+  assert.deepEqual(look(cut), {near: 'Giống CTB nhất, nhưng thiếu cột L07.'});
+  assert.deepEqual(look([{name: 'Sheet1', rows: [{no: 1, cells: ['abc', 'Reference']}]}]), {});
+});
+
+test('hóa đơn xếp theo đơn vị bán: trụ sở vào tài khoản 1, chi nhánh vào tài khoản 2', () => {
+  assert.deepEqual([headOffice, thanhHoa, 'TỔ CHỨC GIÁO DỤC VÀ ĐÀO TẠO APOLLO VIỆT NAM TẠI TỈNH THANH HÓA', 'Công ty A', ''].map(branchOf), ['', 'thanh hoa', 'thanh hoa', '', '']);
+  const file = (name, company, ...numbers) => ({name, source: look(savedInvoices(company, numbers.map(number => [company === thanhHoa ? 'C26TTP' : 'C26TVL', number, '05/10/2026', 1000]))).source});
+  const head = file('tru so', headOffice, 1), more = file('tru so 2', headOffice, 2, 3), branch = file('chi nhanh', thanhHoa, 1, 2, 3, 4);
+  const placed = (files, free = ['hd1', 'hd2']) => assign(files, free).map(([slot, list]) => [slot, ...list.map(({name}) => name)]);
+  // The branch has more lines here, so the size of a file says nothing about its account.
+  assert.deepEqual(placed([branch, head]), [['hd1', 'tru so'], ['hd2', 'chi nhanh']]);
+  assert.deepEqual(placed([branch]), [['hd2', 'chi nhanh']]);
+  assert.deepEqual(placed([head, more]), [['hd1', 'tru so', 'tru so 2']]);
+  assert.deepEqual(placed([head, branch, more]), [['hd1', 'tru so', 'tru so 2'], ['hd2', 'chi nhanh']]);
+  assert.deepEqual(placed([branch], ['hd1']), [['hd1', 'chi nhanh']]);
+  assert.deepEqual(placed([head, branch], ['hd2']), [['hd2', 'tru so', 'chi nhanh']]);
 });
 
 const skip = available ? false : 'Máy này không có Playwright.';
@@ -81,7 +113,7 @@ test('máy không cài được tiện ích: chọn thư mục một lần, file
   assert.equal(await page.locator('[data-action="pull"], [data-action="pull-all"], .setup').count(), 0);
   await drop('ReportPaymentList_NORTH.xlsx', pml(['HN5.NVL', '05/10/2026', 1], ['HN5.NVL', '20/10/2026', 2], ['HN7.VQ', '06/10/2026', 1]));
   await drop('BaoCaoChiTietHoaDon.xlsx', hdSheets([hdRow('C26TVL', 1, day(5), 1000000), hdRow('C26TVL', 2, day(20), 1000000)]));
-  await drop('BaoCaoChiTietHoaDon (1).xlsx', hdSheets([hdRow('C26TVQ', 1, day(6), 1000000)]));
+  await drop('BaoCaoChiTietHoaDon (1).xlsx', savedInvoices(thanhHoa, [['C26TTP', 1, '06/10/2026', 1000000]]));
   await drop('Thang khac.xlsx', pml(['HN5.NVL', '05/09/2026', 7]));
   await drop('ghi chu.xlsx', [{name: 'Sheet1', rows: [{no: 1, cells: ['abc']}]}]);
   await page.click('[data-action="folder"]');

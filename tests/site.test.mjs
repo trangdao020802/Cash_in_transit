@@ -4,7 +4,7 @@ import {readSheets} from '../dist/workbook.mjs';
 import {workbook} from '../dist/xlsx-export.mjs';
 import {available, hurry, openBrowser, site} from './browser.mjs';
 import {ctbColumns} from '../dist/sources.mjs';
-import {day, glTable} from './fixtures.mjs';
+import {ctbFull, ctbLine, day, glTable, headOffice, pmlRow, savedInvoices, savedPayments, savedRetail, thanhHoa} from './fixtures.mjs';
 import {branches, contractOf, contractUrl, mockWeb} from './mock-web.mjs';
 
 const skip = available ? false : 'Máy này không có Playwright.';
@@ -439,6 +439,60 @@ test('file sai chỉ ra dòng lỗi và không thay dữ liệu đang có', {ski
   await page.waitForSelector('[data-slot="pml"] .source-error');
   assert.match(await page.locator('[data-slot="pml"] .source-error').innerText(), /thiếu cột/);
   assert.equal(await page.locator('[data-slot="pml"] .source-count').innerText(), before);
+  assert.deepEqual(errors, []);
+});
+
+test('đã lấy từ web vẫn nạp được một loạt file tải tay, web tự xếp từng file vào đúng mục', {skip, timeout: 60000}, async () => {
+  await go('load');
+  const bytesOf = async sheets => Buffer.from(await workbook(sheets.map(({name, rows}) => ({name, rows: rows.map(({cells}) => cells)}))));
+  const pick = async (selector, files) => {
+    const chooser = page.waitForEvent('filechooser');
+    await page.click(selector);
+    await (await chooser).setFiles(await Promise.all(files.map(async ([name, sheets]) => ({name, mimeType: 'application/octet-stream', buffer: await bytesOf(sheets)}))));
+    await settled();
+  };
+  const line = slot => page.locator('.source-line[data-slot="' + slot + '"]').innerText();
+  const head = savedInvoices(headOffice, [['C26TVL', 1, '05/10/2026', 3000000]]), branch = savedInvoices(thanhHoa, [['C26TTP', 1, '06/10/2026', 400000], ['C26TTP', 2, '07/10/2026', 45000]]);
+  for (const slot of ['pml', 'retail', 'ctb', 'hd1', 'hd2']) assert.match(await line(slot), /Lấy từ web/, slot);
+
+  // A file in the wrong row names its own row, and the data of that row stays.
+  const kept = await line('pml');
+  await pick('[data-action="file"][data-slot="pml"]', [['RT01.xlsx', savedRetail([{center: 'HN5.NVL', date: '10/05/2026', order: 'DH1', invoice: '20', amount: 90000}])]]);
+  assert.match(await page.locator('[data-slot="pml"] .source-error').innerText(), /File RT01\.xlsx là RT01, không phải Payment List\. Chọn file này ở mục RT01, hoặc bấm Chọn nhiều file/);
+  assert.equal((await line('pml')).includes(kept.match(/[\d.]+ dòng/)[0]), true);
+
+  await pick('[data-action="files"]', [['a.xlsx', branch], ['b.xlsx', head],
+    ['c.xlsx', savedRetail([{center: 'TH01.TPU', date: '10/07/2026', order: 'DH1', invoice: '2', amount: 45000, method: 'Tiền mặt'}])],
+    ['d.xlsx', savedPayments([pmlRow('HN5.NVL', '05/10/2026', 1, 3000000, 'Cash'), pmlRow('TH01.TPU', '06/10/2026', 1, 400000, 'Cash')])],
+    ['e.xlsx', ctbFull([ctbLine('BRV1', 'NVL0510202600000001')])]]);
+  for (const [slot, name, count] of [['pml', 'd.xlsx', 2], ['retail', 'c.xlsx', 1], ['ctb', 'e.xlsx', 1], ['hd1', 'b.xlsx', 1], ['hd2', 'a.xlsx', 2]]) {
+    const text = await line(slot);
+    assert.ok(text.includes(name) && text.includes(count + ' dòng') && !/Chưa lấy được/.test(text), slot + ': ' + text);
+  }
+  assert.match(await page.locator('#status').textContent(), /Đã nạp 5 file: Payment List, RT01, CTB, Hóa đơn bán ra · tài khoản 1, Hóa đơn bán ra · tài khoản 2\./);
+  assert.equal(await page.locator('#detail').evaluate(drawer => drawer.open), false);
+  await go('result');
+  assert.deepEqual(await page.locator('.result-table tbody tr').evaluateAll(rows => rows.map(row => [row.cells[0].querySelector('button').textContent, row.cells[6].innerText])), [['HN5.NVL', 'Khớp'], ['TH01.TPU', 'Khớp']]);
+
+  // One new file replaces only its own account, and the same file in the other row is refused.
+  await go('load');
+  await pick('[data-action="files"]', [['g.xlsx', savedInvoices(thanhHoa, [['C26TTP', 1, '06/10/2026', 400000]])], ['la.xlsx', [{name: 'Sheet1', rows: [{no: 1, cells: ['abc']}]}]]]);
+  assert.match(await page.locator('#detail .file-table').innerText(), /g\.xlsx[\s\S]*Hóa đơn bán ra · tài khoản 2[\s\S]*Đang dùng/);
+  assert.match(await page.locator('#detail .file-table').innerText(), /la\.xlsx[\s\S]*Không phải nguồn/);
+  await page.click('#detail [data-close]');
+  assert.match(await line('hd1'), /b\.xlsx[\s\S]*1 dòng/);
+  assert.match(await line('hd2'), /g\.xlsx[\s\S]*1 dòng/);
+  await pick('[data-action="file"][data-slot="hd1"]', [['g.xlsx', savedInvoices(thanhHoa, [['C26TTP', 1, '06/10/2026', 400000]])]]);
+  assert.match(await page.locator('[data-slot="hd1"] .source-error').innerText(), /đang nằm ở Hóa đơn bán ra · tài khoản 2/);
+  assert.match(await line('hd1'), /b\.xlsx/);
+
+  // Two files of one seller that overlap may still share the two rows, since nothing is pushed out.
+  await page.click('[data-action="remove"][data-slot="hd1"]');
+  await page.click('#confirm-yes');
+  await page.waitForFunction(() => document.querySelector('[data-slot="hd1"] .pill').textContent === 'Chưa có');
+  await settled();
+  await pick('[data-action="file"][data-slot="hd1"]', [['a.xlsx', branch]]);
+  assert.match(await line('hd1'), /a\.xlsx[\s\S]*Đã nạp[\s\S]*2 dòng/);
   assert.deepEqual(errors, []);
 });
 

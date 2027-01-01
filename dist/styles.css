@@ -282,7 +282,8 @@ dialog::backdrop { background: #34201cb0; }
 .file-table small { display: block; white-space: pre-line; overflow-wrap: anywhere; }
 .folder .button.primary { padding-inline: 18px; font-size: 14px; }
 .scope-dates { display: flex; align-items: center; min-height: 35px; color: var(--ink); font-size: 14px; font-variant-numeric: tabular-nums; }
-.scope > .button.primary, .scope > .button-row .button.primary { padding-inline: 18px; font-size: 14px; }
+.scope > .button-row { margin-left: auto; }
+.scope > .button-row .button.primary { padding-inline: 18px; font-size: 14px; }
 .center-options { left: 0; right: auto; width: 262px; }
 .center-options > input { width: 100%; margin-bottom: 5px; }
 .center-options input[type="checkbox"] { min-height: 0; }
@@ -355,12 +356,18 @@ input[type="number"], input[type="text"] { min-height: 33px; padding: 5px 8px; c
 .center-table input { width: 100%; min-width: 96px; border-color: transparent; background: transparent; }
 .center-table input:hover, .center-table input:focus { border-color: var(--line-strong); background: #fffcf6; }
 #choices .table-scroll { margin-top: 9px; }
+@media (min-width: 1081px) and (max-width: 1340px) {
+  .scope, .scope-fields { column-gap: 12px; }
+  .scope > .button-row { gap: 6px; }
+  .scope > .button-row .button, .scope > .button-row .button.primary { padding-inline: 11px; }
+}
 @media (max-width: 1000px) {
   .source-line { grid-template-columns: minmax(0, 1fr) auto; }
   .source-count { text-align: left; }
 }
 @media (max-width: 625px) {
   .scope, .scope-fields { display: grid; }
+  .scope > .button-row { margin-left: 0; }
   .scope-fields { grid-template-columns: 1fr 1fr; }
   .field { display: grid; gap: 4px; }
   .center-options { max-width: calc(100vw - 48px); }
