@@ -486,6 +486,11 @@ test('đã lấy từ web vẫn nạp được một loạt file tải tay, web 
   assert.match(await page.locator('[data-slot="hd1"] .source-error').innerText(), /đang nằm ở Hóa đơn bán ra · tài khoản 2/);
   assert.match(await line('hd1'), /b\.xlsx/);
 
+  // Two files of one source for the same center and day are both loaded, and a repeated line counts once.
+  const twice = pmlRow('HN5.NVL', '05/10/2026', 1, 3000000, 'Cash');
+  await pick('[data-action="files"]', [['the.xlsx', savedPayments([twice, pmlRow('HN5.NVL', '05/10/2026', 8, 700000, 'Payoo POS')])], ['tien mat.xlsx', savedPayments([twice, pmlRow('HN5.NVL', '05/10/2026', 9, 200000, 'Cash')])]]);
+  assert.match(await line('pml'), /3 dòng[\s\S]*3\.900\.000[\s\S]*Đã bỏ 1 dòng trùng giữa các file/);
+
   // Two files of one seller that overlap may still share the two rows, since nothing is pushed out.
   await page.click('[data-action="remove"][data-slot="hd1"]');
   await page.click('#confirm-yes');

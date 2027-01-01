@@ -33,6 +33,7 @@ Dùng được cả khi đã cài tiện ích và đã lấy dữ liệu từ we
 
 - **Chọn nhiều file**: chọn một lần các file Payment List, RT01, CTB, hóa đơn bán ra và RUN112. Web nhận từng file theo tiêu đề cột rồi xếp vào mục tương ứng, dữ liệu cũ của mục đó được thay. Mục không có file nào thì giữ nguyên.
 - Hai file hóa đơn được phân theo cột **Tên công ty**: trụ sở vào tài khoản 1, chi nhánh vào tài khoản 2. Nhiều file của cùng một đơn vị được gộp vào một mục.
+- Chọn nhiều file cùng một nguồn thì web dùng hết các file, dòng giống hệt nhau chỉ tính một lần. Payment List hoặc RT01 có dòng cùng mã, ngày và số tiền nhưng khác nội dung thì web giữ cả hai và ghi chú dưới mục đó. Riêng RUN112 chỉ lấy file mới nhất.
 - Có file không dùng được thì web mở danh sách ghi từng file vào mục nào, kỳ nào, và file lạ giống nguồn nào nhất, thiếu cột gì.
 - **Chọn file** ở từng mục chỉ nhận đúng nguồn của mục đó. Chọn nhầm thì dữ liệu đang có được giữ nguyên và web nói file thuộc mục nào.
 - File xuất tay khác với dữ liệu lấy từ web vẫn đọc được: có bảng tổng hợp ở trên, RT01 có ba bảng trong một sheet, báo cáo VNPT 13 cột.

@@ -1,6 +1,6 @@
-import {dayOf, isSharedSeries, periodInfo, push, sharedCenter, upper, words} from './domain.mjs';
+import {clean, dayOf, isSharedSeries, periodInfo, push, sharedCenter, upper, words} from './domain.mjs';
 import {lateDays} from './hub-protocol.mjs';
-import {locateSource, readSource, sourceKinds, sourceLabel} from './sources.mjs';
+import {joinSources, locateSource, readSource, sourceKinds, sourceLabel} from './sources.mjs';
 
 // What is remembered about a file is dropped when this number changes. Raise it with every change
 // to how a file is recognized or read.
@@ -52,12 +52,13 @@ export function inspect(sheets, period, name) {
 }
 
 // Picks the files to use, newest first. An older file adds only what no newer one covers, such as
-// another region or the first half of the month. Returns {kind: [{...file, cells: Set}]}.
-export function choose(files) {
+// another region or the first half of the month. Files chosen `byHand` are all meant, so each is used whole,
+// except RUN112, which always comes from one file. Returns {kind: [{...file, cells: Set}]}.
+export function choose(files, byHand = false) {
   const picks = {};
   for (const file of files.filter(item => item.cells).sort((a, b) => b.time - a.time || b.name.localeCompare(a.name))) {
     const newer = picks[file.kind] ??= [];
-    const free = file.cells.filter(cell => {
+    const free = byHand && file.kind !== 'gl' ? file.cells : file.cells.filter(cell => {
       const [share, day] = cell.split('\t');
       return !newer.some(item => item.shares.has(share) && (!Number(day) || (day >= item.from && day <= item.to)));
     });
@@ -67,6 +68,27 @@ export function choose(files) {
 }
 
 export const keepCells = (source, cells) => ({...source, rows: source.rows.filter(row => cells.has(cellOf(source.kind, row)))});
+
+// Joins files of one source, where a repeated line counts once. A payment that two files write differently is
+// either two payments or one that was changed between two exports: both lines stay, and the note says so.
+const codeColumns = {pml: [4], retail: [4, 9]}, newestOnly = ' Nếu đây là hai lần xuất của cùng một báo cáo, chỉ nạp file mới nhất.';
+export function joinFiles(parts) {
+  let joined;
+  try {
+    joined = joinSources(parts);
+  } catch (error) {
+    throw Error(error.message + newestOnly);
+  }
+  const columns = codeColumns[joined.kind];
+  if (!columns || parts.length < 2) return joined;
+  const stays = new Set(joined.rows), seen = new Set(), keyOf = row => JSON.stringify([row.center, row.date, row.amount, ...columns.map(index => clean(row.raw[index]))]);
+  let unsure = 0;
+  for (const {rows} of parts) {
+    unsure += rows.filter(row => stays.has(row) && seen.has(keyOf(row))).length;
+    for (const row of rows) seen.add(keyOf(row));
+  }
+  return unsure ? {...joined, notes: [...joined.notes, unsure + ' dòng cùng center, mã, ngày và số tiền nhưng khác nội dung giữa các file, web giữ cả hai.' + newestOnly]} : joined;
+}
 
 // The place of the branch that sells on an invoice, '' for the head office. VNPT and the tax portal
 // write the same name in different cases, and only VNPT puts "Chi nhánh" in front.

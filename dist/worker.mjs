@@ -3,12 +3,12 @@ import {builtDirectory, directoryVersion} from './center-directory.mjs';
 import {centerIds, regions} from './centers.mjs';
 import {clean, monthLabel, periodInfo, serialOf, upper, words} from './domain.mjs';
 import {centerBundle, journalWorkbook, periodWorkbook, rawWorkbook} from './export-files.mjs';
-import {assign, branchOf, choose, inspect, keepCells, kindsIn, lookVersion, shareOf} from './folder.mjs';
+import {assign, branchOf, choose, inspect, joinFiles, keepCells, kindsIn, lookVersion, shareOf} from './folder.mjs';
 import {voidStates} from './hub-protocol.mjs';
 import {centerTotals, carryList, checkSummary, defaultVoucher, journal, settleCarried, totalPub} from './reports.mjs';
 import {lacksColumns, rawTable} from './raw-data.mjs';
 import {emptyDecisions, missingFields, receiptChoices, reconcile} from './reconcile.mjs';
-import {joinSources, mergeInvoices, readDirectory, readSource, sourceLabel} from './sources.mjs';
+import {mergeInvoices, readDirectory, readSource, sourceLabel} from './sources.mjs';
 import {readSheets} from './workbook.mjs';
 
 const slots = {pml: 'pml', retail: 'retail', ctb: 'ctb', gl: 'gl', hd1: 'hd', hd2: 'hd'};
@@ -186,7 +186,7 @@ function checkAccount(slot, source) {
 
 // `books` holds the sheets of each chosen file.
 function put(slot, books, details, links) {
-  const kind = slots[slot], source = joinSources(books.map(({name, sheets}) => {
+  const kind = slots[slot], source = joinFiles(books.map(({name, sheets}) => {
     try {
       return readSource(kind, sheets, space.period, details.name);
     } catch (error) {
@@ -245,7 +245,7 @@ function place(kind, parts, origin) {
   try {
     if (!free.length) throw Error('Hai ô hóa đơn đang giữ hóa đơn không có trong file mới. Bỏ một ô rồi đọc lại.');
     for (const [slot, group] of own.length === 1 ? [[own[0], pieces]] : assign(pieces, free)) {
-      keep(slot, joinSources(group.map(({source}) => source)), {name: group.map(({name}) => name).join(', '), origin});
+      keep(slot, joinFiles(group.map(({source}) => source)), {name: group.map(({name}) => name).join(', '), origin});
       for (const {key} of group) placed.set(key, slot);
     }
   } catch (error) {
@@ -271,7 +271,7 @@ async function gather({files, force = false, origin = 'folder'}, progress) {
   if (origin === 'folder') looked = Object.fromEntries(keys.map(key => [key, looked[key]]));
   if (fresh.length) await save({['files:' + space.period]: {version: lookVersion, files: looked}});
   const known = files.map((file, index) => ({...looked[keys[index]], key: keys[index], name: file.name, time: file.lastModified, file}));
-  const picks = choose(known), failed = {}, kept = new Set(), placed = new Map();
+  const picks = choose(known, byHand), failed = {}, kept = new Set(), placed = new Map();
   for (const [kind, parts] of Object.entries(picks)) {
     const held = Object.keys(slots).filter(slot => slots[slot] === kind && space.slots[slot]).map(slot => space.slots[slot]), metas = held.map(({meta}) => meta);
     // What an earlier version of the site read from these files without all its columns is read again.

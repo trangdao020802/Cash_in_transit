@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {after, before, test} from 'node:test';
-import {assign, branchOf, choose, inspect} from '../dist/folder.mjs';
+import {assign, branchOf, choose, inspect, joinFiles} from '../dist/folder.mjs';
 import {ctbColumns} from '../dist/sources.mjs';
 import {workbook} from '../dist/xlsx-export.mjs';
 import {available, openPlain, site} from './browser.mjs';
@@ -40,6 +40,27 @@ test('lấy file mới nhất, file cũ chỉ bù phần file mới không có',
   assert.deepEqual(used([full, one]), [['mot center', ['HN7.VQ', 'HN7.VQ']], ['cu', ['HN5.NVL', 'HN5.NVL']]]);
   const half = file('nua sau', 4, pml(['HN5.NVL', '16/10/2026', 3], ['HN5.NVL', '30/10/2026', 2]));
   assert.deepEqual(used([full, half]).map(([name, cells]) => [name, cells.length]), [['nua sau', 2], ['cu', 2]]);
+});
+
+test('file chọn tay được dùng hết, dòng trùng chỉ tính một lần, dòng gần giống thì được nhắc', () => {
+  const file = (name, time, sheets) => ({key: name, name, time, ...look(sheets)});
+  const paid = (contract, amount, method, extra = {}) => pmlRow('HN5.NVL', '05/10/2026', 1, amount, method, '', {'Contract No': contract, ...extra});
+  const cash = file('tien mat', 1, pmlSheets([paid('HD1', 1000000, 'Cash'), paid('HD2', 2000000, 'Cash')])), card = file('the', 2, pmlSheets([paid('HD3', 3000000, 'Payoo POS'), paid('HD2', 2000000, 'Cash')]));
+  // Both cover the same center and day: the folder takes the newer one, people who chose both mean both.
+  assert.deepEqual(choose([cash, card]).pml.map(({name}) => name), ['the']);
+  const both = choose([cash, card], true).pml;
+  assert.deepEqual(both.map(({name, cells}) => [name, cells.size]), [['the', 1], ['tien mat', 1]]);
+  const joined = joinFiles(both.map(({source}) => source));
+  assert.deepEqual([joined.rows.map(row => row.amount), joined.notes], [[3000000, 2000000, 1000000], ['Đã bỏ 1 dòng trùng giữa các file.']]);
+  // The same payment exported twice, with a note added in between, cannot be told from two payments.
+  const again = file('xuat lai', 3, pmlSheets([paid('HD1', 1000000, 'Cash', {Telesale: 'Lan'})]));
+  const unsure = joinFiles([again.source, cash.source]);
+  assert.equal(unsure.rows.length, 3);
+  assert.match(unsure.notes.at(-1), /^1 dòng cùng center, mã, ngày và số tiền nhưng khác nội dung giữa các file, web giữ cả hai\./);
+  const bills = status => look(savedInvoices(headOffice, [['C26TVL', 1, '05/10/2026', 1000, status]])).source;
+  assert.throws(() => joinFiles([bills('Hóa đơn bị thay thế'), bills('Hóa đơn gốc')]), /trùng số nhưng khác dữ liệu\. Nếu đây là hai lần xuất của cùng một báo cáo, chỉ nạp file mới nhất\./);
+  const gl = (name, time) => file(name, time, glSheets([glRow('BRV1', day(5), 'Tuition Cash', 1000)]));
+  assert.deepEqual(choose([gl('cu', 1), gl('moi', 2)], true).gl.map(({name}) => name), ['moi']);
 });
 
 test('file tải tay có cấu trúc khác bản lấy từ web vẫn được nhận ra và đọc đúng', () => {
