@@ -64,6 +64,8 @@ async function xml(stream, handlers, stop = () => false) {
 }
 
 const local = name => name.split(':').at(-1);
+// Excel files write a character that XML cannot hold as _x000D_.
+const unescaped = text => text.replace(/_x([0-9a-f]{4})_/gi, (_, code) => String.fromCharCode(Number.parseInt(code, 16)));
 const wantedSheets = new Set(['pml', 'retail', 'hd', 'ctb', 'run112', 'pml data']);
 const blank = value => value === undefined || value === null || (typeof value === 'string' && !clean(value));
 
@@ -110,8 +112,8 @@ async function xlsxSheet(zip, path, sheet, strings) {
         case 'c':
           if (!row || col >= 256) break;
           if (type === 's' && raw !== '') row[col] = strings[Number(raw)] ?? '';
-          else if (type === 'inlineStr') row[col] = inline;
-          else if (type !== 'e' && raw !== '') row[col] = ['str', 'd', 'b'].includes(type) ? raw : Number(raw);
+          else if (type === 'inlineStr') row[col] = unescaped(inline);
+          else if (type !== 'e' && raw !== '') row[col] = type === 'str' ? unescaped(raw) : ['d', 'b'].includes(type) ? raw : Number(raw);
           break;
         case 'row': sheet.take(row, rowNo); row = null; break;
       }
@@ -151,7 +153,7 @@ async function readXlsx(zip, progress) {
         name = local(name);
         if (name === 'rPh') phonetic = false;
         if (name === 't') inText = false;
-        if (name === 'si') strings.push(entry);
+        if (name === 'si') strings.push(unescaped(entry));
       },
       text(value) { if (inText) entry += value; }
     });

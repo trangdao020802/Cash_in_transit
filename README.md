@@ -23,9 +23,20 @@ Cách nạp chính là đọc file trong một thư mục, không cần cài gì
 - Web nhận loại file theo tiêu đề cột, không theo tên file. File của kỳ khác, file tổng hợp nhiều nguồn và file lạ được bỏ qua. **Xem các file** ghi từng file đang được dùng hay không, và lỗi nếu có.
 - Nhiều file cùng một nguồn: file mới nhất được dùng. File cũ chỉ bù phần file mới không có, như vùng khác hoặc nửa đầu tháng. RUN112 luôn lấy nguyên file mới nhất.
 - Bỏ một nguồn bằng tay thì web tạm dừng tự đọc, đến khi bấm **Đọc lại thư mục**.
-- Không dùng được thư mục thì bấm **Chọn nhiều file**, hoặc **Chọn file** ở từng nguồn.
+- Không dùng thư mục thì nạp bằng nút, xem phần dưới.
 - File xuất không kèm link hợp đồng và phiếu trên Hub, nên các mã ở **Dữ liệu gốc** là chữ thường.
 - File từ nút **Xuất hóa đơn** của trang thuế chưa được thử với file thật. Thiếu cột thì web báo tên cột thiếu và các cột đang có.
+
+## Nạp bằng nút chọn file
+
+Dùng được cả khi đã cài tiện ích và đã lấy dữ liệu từ web.
+
+- **Chọn nhiều file**: chọn một lần các file Payment List, RT01, CTB, hóa đơn bán ra và RUN112. Web nhận từng file theo tiêu đề cột rồi xếp vào mục tương ứng, dữ liệu cũ của mục đó được thay. Mục không có file nào thì giữ nguyên.
+- Hai file hóa đơn được phân theo cột **Tên công ty**: trụ sở vào tài khoản 1, chi nhánh vào tài khoản 2. Nhiều file của cùng một đơn vị được gộp vào một mục.
+- Chọn nhiều file cùng một nguồn thì web dùng hết các file, dòng giống hệt nhau chỉ tính một lần. Payment List hoặc RT01 có dòng cùng mã, ngày và số tiền nhưng khác nội dung thì web giữ cả hai và ghi chú dưới mục đó. Riêng RUN112 chỉ lấy file mới nhất.
+- Có file không dùng được thì web mở danh sách ghi từng file vào mục nào, kỳ nào, và file lạ giống nguồn nào nhất, thiếu cột gì.
+- **Chọn file** ở từng mục chỉ nhận đúng nguồn của mục đó. Chọn nhầm thì dữ liệu đang có được giữ nguyên và web nói file thuộc mục nào.
+- File xuất tay khác với dữ liệu lấy từ web vẫn đọc được: có bảng tổng hợp ở trên, RT01 có ba bảng trong một sheet, báo cáo VNPT 13 cột.
 
 ## Nhắc nộp tiền mặt trễ
 

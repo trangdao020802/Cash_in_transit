@@ -3,16 +3,17 @@ import {builtDirectory, directoryVersion} from './center-directory.mjs';
 import {centerIds, regions} from './centers.mjs';
 import {clean, monthLabel, periodInfo, serialOf, upper, words} from './domain.mjs';
 import {centerBundle, journalWorkbook, periodWorkbook, rawWorkbook} from './export-files.mjs';
-import {choose, inspect, keepCells, lookVersion, shareOf} from './folder.mjs';
+import {assign, branchOf, choose, inspect, joinFiles, keepCells, kindsIn, lookVersion, shareOf} from './folder.mjs';
 import {voidStates} from './hub-protocol.mjs';
 import {centerTotals, carryList, checkSummary, defaultVoucher, journal, settleCarried, totalPub} from './reports.mjs';
 import {lacksColumns, rawTable} from './raw-data.mjs';
 import {emptyDecisions, missingFields, receiptChoices, reconcile} from './reconcile.mjs';
-import {joinSources, mergeInvoices, readDirectory, readSource, sourceLabel} from './sources.mjs';
+import {mergeInvoices, readDirectory, readSource, sourceLabel} from './sources.mjs';
 import {readSheets} from './workbook.mjs';
 
 const slots = {pml: 'pml', retail: 'retail', ctb: 'ctb', gl: 'gl', hd1: 'hd', hd2: 'hd'};
 const rawFiles = {pml: 'PAYMENT_LIST', retail: 'RT01', ctb: 'CTB', gl: 'RUN112', hd1: 'HOA_DON_TK1', hd2: 'HOA_DON_TK2'};
+const slotLabel = slot => sourceLabel(slots[slot]) + ({hd1: ' · tài khoản 1', hd2: ' · tài khoản 2'}[slot] ?? '');
 const fields = ['series', 'account', 'l07', 'prefix', 'alias', 'business', 'cashDays'];
 const now = new Date();
 const today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
@@ -172,15 +173,30 @@ function keepChosen(source, meta) {
   return {...source, rows};
 }
 
+const sortHint = ', hoặc bấm Chọn nhiều file để web tự xếp.';
+
+// A file chosen in the row of the other account would load its invoices twice and push out those of this row.
+function checkAccount(slot, source) {
+  const other = {hd1: 'hd2', hd2: 'hd1'}[slot], rowsIn = name => space.slots[name]?.source.rows ?? [];
+  const sellerOf = row => branchOf(row.company), keyOf = row => [sellerOf(row), row.form, row.series, row.number].join('|');
+  const keys = new Set(rowsIn(other).map(keyOf)), sellers = new Set(source.rows.map(sellerOf));
+  const twice = source.rows.filter(row => keys.has(keyOf(row))).length;
+  if (twice && (twice === source.rows.length || rowsIn(slot).some(row => !sellers.has(sellerOf(row))))) throw Error(twice + ' hóa đơn trong file này đang nằm ở ' + slotLabel(other) + '. Chọn file này ở mục đó' + sortHint);
+}
+
 // `books` holds the sheets of each chosen file.
 function put(slot, books, details, links) {
-  keep(slot, joinSources(books.map(({name, sheets}) => {
+  const kind = slots[slot], source = joinFiles(books.map(({name, sheets}) => {
     try {
-      return readSource(slots[slot], sheets, space.period, details.name);
+      return readSource(kind, sheets, space.period, details.name);
     } catch (error) {
+      const [found, ...more] = name ? kindsIn(sheets) : [];
+      if (found && !more.length && found !== kind) throw Error('File ' + name + ' là ' + sourceLabel(found) + ', không phải ' + sourceLabel(kind) + '. Chọn file này ở mục ' + sourceLabel(found) + sortHint);
       throw books.length > 1 ? Error('File ' + name + ': ' + error.message) : error;
     }
-  })), details, links);
+  }));
+  if (details.origin !== 'web') checkAccount(slot, source);
+  keep(slot, source, details, links);
 }
 
 function keep(slot, {notes, ...found}, details, links = {}) {
@@ -201,12 +217,12 @@ function keep(slot, {notes, ...found}, details, links = {}) {
 
 const fileKey = ({name, size, lastModified}) => [name, size, lastModified].join('|');
 
-async function look(file, key) {
+async function look(file, key, chosen = false) {
   let seen;
   try {
-    // A report cannot have been made before the period it covers.
+    // A report cannot have been made before the period it covers. The date of a file that someone chose can be wrong, for example after unzipping.
     const [year, month] = space.period.split('-').map(Number);
-    seen = file.lastModified < new Date(year, month - 1, 1).getTime() ? {other: true} : inspect(await readSheets(file), space.period, file.name);
+    seen = !chosen && file.lastModified < new Date(year, month - 1, 1).getTime() ? {other: true} : inspect(await readSheets(file), space.period, file.name);
   } catch (error) {
     // Excel or a running download can hold a file for a moment, so it is read again next time.
     seen = {error: error.message, busy: error instanceof DOMException};
@@ -216,24 +232,27 @@ async function look(file, key) {
   if (source) parsed.set(key, source);
 }
 
-// Puts the chosen parts of one kind into their slots. The two invoice slots take one file each, and
-// a slot keeps invoices of series that the new files do not hold.
+// Puts the chosen parts of one kind into their slots and returns the slot of each part. An invoice slot is
+// left alone when it holds what the new files do not: any series for the folder, which works by itself,
+// but only another seller for files chosen by hand, which replace their account like a file chosen in its row.
 function place(kind, parts, origin) {
-  const own = Object.keys(slots).filter(slot => slots[slot] === kind), before = {...space.slots};
-  const pieces = parts.map(part => ({names: [part.name], source: keepCells(parsed.get(part.key), part.cells)})).sort((a, b) => b.source.rows.length - a.source.rows.length);
-  const held = new Set(pieces.flatMap(({source}) => source.rows.map(row => shareOf(kind, row))));
-  for (const slot of own) if (own.length === 1 || space.slots[slot]?.source.rows.every(row => held.has(shareOf(kind, row)))) delete space.slots[slot];
+  const own = Object.keys(slots).filter(slot => slots[slot] === kind), before = {...space.slots}, placed = new Map();
+  const pieces = parts.map(({key, name, cells}) => ({key, name, source: keepCells(parsed.get(key), cells)}));
+  const shareIn = row => origin === 'file' ? branchOf(row.company) : shareOf(kind, row);
+  const held = new Set(pieces.flatMap(({source}) => source.rows.map(shareIn)));
+  for (const slot of own) if (own.length === 1 || space.slots[slot]?.source.rows.every(row => held.has(shareIn(row)))) delete space.slots[slot];
   const free = own.filter(slot => !space.slots[slot]);
   try {
     if (!free.length) throw Error('Hai ô hóa đơn đang giữ hóa đơn không có trong file mới. Bỏ một ô rồi đọc lại.');
-    for (const [index, slot] of free.entries()) {
-      const group = index === free.length - 1 ? pieces.slice(index) : pieces.slice(index, index + 1);
-      if (group.length) keep(slot, joinSources(group.map(({source}) => source)), {name: group.flatMap(({names}) => names).join(', '), origin});
+    for (const [slot, group] of own.length === 1 ? [[own[0], pieces]] : assign(pieces, free)) {
+      keep(slot, joinFiles(group.map(({source}) => source)), {name: group.map(({name}) => name).join(', '), origin});
+      for (const {key} of group) placed.set(key, slot);
     }
   } catch (error) {
     space.slots = before;
     throw error;
   }
+  return placed;
 }
 
 // Sorts a set of files by what they hold and loads the newest ones of the open period. Without `force`,
@@ -241,18 +260,18 @@ function place(kind, parts, origin) {
 async function gather({files, force = false, origin = 'folder'}, progress) {
   if (force) space.hold = false;
   else if (space.hold) return {same: true};
-  const keys = files.map(fileKey), fresh = files.filter((file, index) => {
+  const byHand = origin === 'file', keys = files.map(fileKey), fresh = files.filter((file, index) => {
     const seen = looked[keys[index]];
-    return !seen || seen.busy || (force && seen.error);
+    return byHand || !seen || seen.busy || (force && seen.error);
   });
   for (const [index, file] of fresh.entries()) {
     progress('Đang đọc ' + file.name + (fresh.length > 1 ? ' · ' + (index + 1) + '/' + fresh.length : ''));
-    await look(file, fileKey(file));
+    await look(file, fileKey(file), byHand);
   }
   if (origin === 'folder') looked = Object.fromEntries(keys.map(key => [key, looked[key]]));
   if (fresh.length) await save({['files:' + space.period]: {version: lookVersion, files: looked}});
   const known = files.map((file, index) => ({...looked[keys[index]], key: keys[index], name: file.name, time: file.lastModified, file}));
-  const picks = choose(known), loaded = [], failed = {}, kept = new Set();
+  const picks = choose(known, byHand), failed = {}, kept = new Set(), placed = new Map();
   for (const [kind, parts] of Object.entries(picks)) {
     const held = Object.keys(slots).filter(slot => slots[slot] === kind && space.slots[slot]).map(slot => space.slots[slot]), metas = held.map(({meta}) => meta);
     // What an earlier version of the site read from these files without all its columns is read again.
@@ -265,25 +284,25 @@ async function gather({files, force = false, origin = 'folder'}, progress) {
     try {
       for (const part of parts) if (!parsed.has(part.key)) await look(part.file, part.key);
       if (parts.some(part => !parsed.has(part.key))) throw Error('File vừa thay đổi trong lúc đọc. Đọc lại một lần nữa.');
-      place(kind, parts, origin);
+      for (const [key, slot] of place(kind, parts, origin)) placed.set(key, slot);
       space.used = {...space.used, [kind]: parts.map(part => part.key)};
-      loaded.push(sourceLabel(kind));
     } catch (error) {
       failed[kind] = error.message;
     }
   }
-  listed = known.map(({key, name, time, kind, other, mixed, error}) => {
+  listed = known.map(({key, name, time, kind, other, mixed, error, near, from, to}) => {
     const used = picks[kind]?.some(part => part.key === key), wrong = error ?? (used ? failed[kind] : undefined);
-    return {name, time, label: kind ? sourceLabel(kind) : '', state: wrong ? 'error' : other ? 'other' : mixed ? 'mixed' : !kind ? 'none' : kept.has(kind) ? 'kept' : used ? 'used' : 'old', detail: wrong ?? ''};
+    return {name, time, slot: placed.get(key), label: placed.has(key) ? slotLabel(placed.get(key)) : kind ? sourceLabel(kind) : '', from, to, state: wrong ? 'error' : other ? 'other' : mixed ? 'mixed' : !kind ? 'none' : kept.has(kind) ? 'kept' : used ? 'used' : 'old', detail: wrong ?? near ?? ''};
   }).sort((a, b) => b.time - a.time);
   const wrong = listed.filter(file => file.state === 'error').length;
-  if (!loaded.length) {
+  if (!placed.size) {
     if (force) await saveSpace();
     if (force && !Object.keys(picks).length && !wrong) return {same: true, message: 'Chưa thấy file nào của kỳ ' + periodInfo(space.period).label + '.'};
     return {same: true, message: wrong && (force || fresh.length) ? wrong + ' file chưa đọc được. Bấm Xem các file để biết lý do.' : force ? 'Không có file mới hơn.' : ''};
   }
   await saveSpace();
-  return {message: 'Đã nạp ' + loaded.join(', ') + '.' + (wrong ? ' Còn ' + wrong + ' file chưa đọc được.' : '')};
+  const filled = Object.keys(slots).filter(slot => [...placed.values()].includes(slot)).map(slotLabel);
+  return {message: 'Đã nạp ' + placed.size + ' file: ' + filled.join(', ') + '.' + (wrong ? ' Còn ' + wrong + ' file chưa đọc được.' : '')};
 }
 
 function centerEntry(code) {

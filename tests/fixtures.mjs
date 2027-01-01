@@ -38,3 +38,24 @@ export const read = (kind, sheets, at = period) => readSource(kind, sheets, at, 
 export const sources = ({pml = [], retail = [], hd = [], gl, ctb}, at = period) => ({
   pml: read('pml', pmlSheets(pml), at), retail: read('retail', retailSheets(retail), at), hd: read('hd', hdSheets(hd), at),
   ...(gl ? {gl: read('gl', glSheets(gl), at)} : {}), ...(ctb ? {ctb: read('ctb', ctbSheets(ctb), at)} : {})});
+
+// The reports as people save them by hand. They hold the same lines as the web reads, in another shape:
+// titles and summary tables on top, other column names and orders, dates and amounts as text.
+export const headOffice = 'Tổ Chức Giáo Dục Và Đào Tạo Apollo Việt Nam', thanhHoa = 'Chi Nhánh Tổ Chức Giáo Dục Và Đào Tạo Apollo Việt Nam Tại Tỉnh Thanh Hóa';
+// F.03 Payment list: filters, then a total for each center and method, then the lines.
+export const savedPayments = rows => sheet('Report', [['Payment list report'], [], ['Region', 'North'], ['Centers', 'HN5.NVL, TH01.TPU'], ['Invoice status', 'All Status'], [],
+  ['Center code', 'Cash', 'Payoo POS', 'Bank transfer', 'TOTAL'], ['HN5.NVL', 1, 0, 0, 1], ['TOTAL', 1, 0, 0, 1], [], pmlColumns, ...rows]);
+// RT01: totals by product, then the orders without amounts, and only then the table with amounts.
+const savedSales = ['Center code', 'Center name', 'Student code', 'Student name', 'Order code', 'E-invoice', 'Payment date', 'Status', 'Create by', 'Product code', 'Product name', 'Quantity', 'Price', 'Amount', 'Payment method'];
+export const savedRetail = rows => {
+  const lines = rows.map(({center, date, order, invoice = '', code = 'B0001', amount, method = ''}) => ({center, date, order, invoice, code, amount, method}));
+  return sheet('Report', [['RT.01 - Book/Gift/PT Fee Report'], [], ['Date', '10/01/2026 - 10/31/2026'], ['Center', 'HN5.NVL, TH01.TPU'], [],
+    ['Product code', 'Product name', 'Beginning balance', 'Delivered this period', 'Others', 'Ending balance', 'Total price', 'Total amount delivery this period'], ['B0001', 'Sách A', 10, 1, 0, 9, 0, 0], [], [],
+    ['Center code', 'Center name', 'Student code', 'Student name', 'Order code', 'E-invoice', 'Status', 'Payment date', 'Create by', 'Product name', 'Payment method'],
+    ...lines.map(row => [row.center, 'Tên center', 'HV1', 'Học viên', row.order, row.invoice, 'Paid', row.date, 'Nhân viên', 'Sách A', row.method]), [], [], savedSales,
+    ...lines.map(row => [row.center, 'Tên center', 'HV1', 'Học viên', row.order, row.invoice, row.date, 'Paid', 'Nhân viên', row.code, 'Sách A', 1, row.amount, row.amount, row.method])]);
+};
+// VNPT's detail report has 13 columns, without the state at the tax office and the buyer's tax code.
+const savedBills = ['STT', 'Mẫu số', 'Ký hiệu', 'Số hóa đơn', 'Trạng thái HĐ', 'Ngày hóa đơn', 'Ngày phát hành', 'Tên công ty', 'Tên khách hàng (Tên đơn vị)', 'Tên người mua hàng', 'Tổng tiền trước thuế', 'Tổng tiền thuế', 'Tổng tiền hóa đơn'];
+export const savedInvoices = (company, rows) => sheet('Sheet1', [['', '', '', '', 'BÁO CÁO CHI TIẾT HÓA ĐƠN'], ['Mẫu số: 1/001'], ['Từ ngày:01/10/2026           Đến ngày 31/10/2026'], [], [], savedBills,
+  ...rows.map(([series, number, date, total, status = 'Hóa đơn gốc'], index) => [index + 1, '1/001', series, String(number).padStart(8, '0'), status, date, date + ' 21:27:22', company, '', 'Học viên ' + number, total, 0, total])]);

@@ -300,8 +300,8 @@ const waysText = slot => waysOf(slot).map(([title, page, steps]) => '<div class=
 const fileStates = {used: ['green', 'Đang dùng'], kept: ['neutral', 'Bạn đã chọn file khác'], old: ['neutral', 'Có file mới hơn'], other: ['neutral', 'Kỳ khác'], mixed: ['neutral', 'File tổng hợp, không dùng'], none: ['neutral', 'Không phải nguồn'], error: ['red', 'Chưa đọc được']};
 function filesDetail() {
   const {files, period} = ui.view;
-  openDrawer('Các file cho kỳ ' + periodInfo(period).label, '<div class="detail-card">' + (files.length ? table(['File', 'Loại', 'Trạng thái'], files.map(file => '<tr><td>' + esc(file.name) + '<small>' + stamp(file.time) + '</small>' + (file.detail ? '<small class="negative">' + esc(file.detail) + '</small>' : '') +
-    '</td><td>' + esc(file.label || '—') + '</td><td>' + pill(...fileStates[file.state]) + '</td></tr>'), {className: 'file-table', label: 'Các file trong thư mục'}) : '<p>Chưa đọc file Excel hoặc CSV nào.</p>') + '</div>');
+  openDrawer('Các file cho kỳ ' + periodInfo(period).label, '<div class="detail-card">' + (files.length ? table(['File', 'Mục', 'Trạng thái'], files.map(file => '<tr><td>' + esc(file.name) + '<small>' + stamp(file.time) + '</small>' + (file.detail ? '<small' + (file.state === 'error' ? ' class="negative"' : '') + '>' + esc(file.detail) + '</small>' : '') +
+    '</td><td>' + esc(file.label || '—') + (file.from ? '<small>' + dateText(file.from) + ' – ' + dateText(file.to) + '</small>' : '') + '</td><td>' + pill(...fileStates[file.state]) + '</td></tr>'), {className: 'file-table', label: 'Các file đã đọc'}) : '<p>Chưa đọc file Excel hoặc CSV nào.</p>') + '</div>');
 }
 function folderHelp() {
   openDrawer('Dùng một thư mục', '<div class="detail-card guide"><h3>Làm một lần</h3><ol><li>Tạo một thư mục, ví dụ ZHN nằm trong Downloads. Chrome thường không cho chọn thẳng thư mục Downloads.</li><li>Bấm Chọn thư mục và chọn thư mục đó.</li>' +
@@ -310,13 +310,14 @@ function folderHelp() {
     '<div class="detail-card"><h3>Lấy file từng nguồn</h3><div class="button-row">' + ['pml', 'retail', 'ctb', 'hd1', 'gl'].map(slot => button(slot === 'hd1' ? 'Hóa đơn bán ra' : slots[slot].name, 'ways', {tone: 'ghost', data: {slot}})).join('') + '</div></div>');
 }
 
+const many = (tone, locked) => button('Chọn nhiều file', 'files', {tone, glyph: 'upload', disabled: locked});
 function folderBar(locked) {
-  const {folder: handle, files, hold} = ui.view, many = tone => button('Chọn nhiều file', 'files', {tone, glyph: 'upload', disabled: locked});
-  if (!window.showDirectoryPicker) return '<div class="folder"><span>Trình duyệt này không đọc được thư mục.</span>' + many('primary') + '</div>';
-  if (!handle) return '<div class="folder"><button type="button" class="button ghost" data-action="folder-help">Cách làm</button>' + many('secondary') + button('Chọn thư mục', 'folder', {tone: 'primary', disabled: locked}) + '</div>';
+  const {folder: handle, files, hold} = ui.view;
+  if (!window.showDirectoryPicker) return '<div class="folder"><span>Trình duyệt này không đọc được thư mục.</span>' + many('primary', locked) + '</div>';
+  if (!handle) return '<div class="folder"><button type="button" class="button ghost" data-action="folder-help">Cách làm</button>' + many('secondary', locked) + button('Chọn thư mục', 'folder', {tone: 'primary', disabled: locked}) + '</div>';
   const used = files.filter(file => file.state === 'used').length, wrong = files.filter(file => file.state === 'error').length;
   const line = folder.state !== 'granted' ? 'Chrome cần bạn cho phép đọc lại' : hold ? 'Tạm dừng tự đọc vì bạn vừa bỏ dữ liệu' : used + ' file cho kỳ này' + (wrong ? ' · ' + wrong + ' file lỗi' : '') + (folder.at ? ' · đọc lúc ' + stamp(folder.at).split(' ')[0] : '');
-  return '<div class="folder"><span><strong>Thư mục ' + esc(handle.name) + '</strong><small' + (wrong ? ' class="negative"' : '') + '>' + esc(line) + '</small></span>' + many('ghost') + button('Đổi thư mục', 'folder', {tone: 'ghost', disabled: locked}) +
+  return '<div class="folder"><span><strong>Thư mục ' + esc(handle.name) + '</strong><small' + (wrong ? ' class="negative"' : '') + '>' + esc(line) + '</small></span>' + many('ghost', locked) + button('Đổi thư mục', 'folder', {tone: 'ghost', disabled: locked}) +
     (folder.state !== 'granted' ? button('Cho phép đọc thư mục', 'folder-allow', {tone: 'primary', disabled: locked})
       : button('Xem các file', 'folder-files', {tone: 'ghost'}) + button('Đọc lại thư mục', 'folder-read', {tone: 'primary', glyph: 'sync', disabled: locked})) + '</div>';
 }
@@ -347,12 +348,12 @@ function setup() {
 function renderLoad() {
   const {settings, period, directory, result} = ui.view, info = periodInfo(period), scheduled = directory.filter(center => center.cashDays).length, locked = Boolean(hub.job) || Boolean(ui.busy);
   const ready = hub.version && !hub.old, manual = byFile();
-  return heading('Nạp dữ liệu', manual ? 'Chọn kỳ và thư mục chứa các file đã xuất. Có file mới thì quay lại trang này, web tự đọc.' : 'Chọn kỳ, vùng và center, rồi lấy dữ liệu từ web. RUN112 nạp bằng file.', result ? '<a class="button primary" href="#result">Xem kết quả</a>' : '') +
+  return heading('Nạp dữ liệu', manual ? 'Chọn kỳ và thư mục chứa các file đã xuất. Có file mới thì quay lại trang này, web tự đọc.' : 'Lấy dữ liệu từ web theo kỳ, vùng và center, hoặc bấm Chọn nhiều file để nạp các file đã xuất, web tự xếp vào từng mục.', result ? '<a class="button primary" href="#result">Xem kết quả</a>' : '') +
     (ui.view.stored ? '' : notes(['Trình duyệt không cho lưu dữ liệu. Tải lại trang sẽ phải nạp lại từ đầu.'])) + (ui.view.problem ? notes([ui.view.problem]) : '') +
     '<section class="panel scope"><div class="scope-fields"><label class="field">Kỳ<input type="month" data-input="period" value="' + period + '" min="2020-01" max="2099-12"' + (locked ? ' disabled' : '') + '></label>' +
     (manual ? '' : '<label class="field">Vùng<select data-input="region"' + (locked ? ' disabled' : '') + '>' + Object.entries(regions).map(([key, {label}]) => '<option value="' + key + '"' + (key === settings.region ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>' +
     '<div class="field"><span>Center</span>' + centerPicker() + '</div>') + '<div class="field"><span>Ngày</span><span class="scope-dates">' + dateText(info.start) + ' – ' + dateText(info.end - 1) + '</span></div></div>' +
-    (manual ? folderBar(locked) : button('Lấy Payment List, RT01, CTB', 'pull-all', {tone: 'primary', glyph: 'sync', disabled: locked || !ready || !settings.centers.length})) + '</section>' + (ready || manual ? '' : setup()) +
+    (manual ? folderBar(locked) : '<div class="button-row">' + many('secondary', locked) + button('Lấy Payment List, RT01, CTB', 'pull-all', {tone: 'primary', glyph: 'sync', disabled: locked || !ready || !settings.centers.length}) + '</div>') + '</section>' + (ready || manual ? '' : setup()) +
     '<section class="panel fill source-lines" aria-label="Nguồn dữ liệu">' + Object.keys(slots).map(sourceRow).join('') + '</section>' +
     '<section class="panel load-tools"><div class="book"><strong>Danh mục center</strong><span title="Chọn file Center, file lịch nộp tiền mặt hoặc workbook Tiền đang chuyển">Web đã ghi nhớ mã và tài khoản của ' + directory.length +
     ' center, ' + (scheduled ? 'lịch nộp tiền mặt của ' + scheduled + ' center' : 'chưa có lịch nộp tiền mặt') + '. Chỉ chọn file khi danh mục hoặc lịch đổi.</span>' + button('Cập nhật từ file', 'workbook', {glyph: 'upload', disabled: locked}) + '</div>' + (ready ? setup() : '') +
@@ -778,8 +779,10 @@ document.addEventListener('change', async ({target}) => {
     fileInput.value = '';
     if (!file) return;
     if (slot === 'many') {
-      await change('gather', {files, force: true, origin: 'file'}, 'Đang đọc ' + files.length + ' file');
-      if (ui.view.files.some(item => item.state === 'error')) filesDetail();
+      if (await change('gather', {files, force: true, origin: 'file'}, 'Đang đọc ' + files.length + ' file') !== true) return;
+      for (const {slot: filled} of ui.view.files) if (filled) hub.errors[filled] = '';
+      render();
+      if (ui.view.files.some(item => item.state !== 'used')) filesDetail();
       return;
     }
     if (slot === 'workbook') return void change('workbook', {file}, 'Đang đọc ' + file.name);

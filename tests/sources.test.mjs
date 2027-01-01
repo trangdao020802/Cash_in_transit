@@ -185,3 +185,8 @@ test('CTB thiếu cột thì ghi rõ cột nào để trống; gộp hai file kh
   const typed = read('ctb', ctbFull([ctbLine('BRV1', 'A', {T_DATE: 5102026, Period: 102026, BASE_AMOUNT: 12345000, ASSET_QTY: 1, L02: 0, L04: 0, L05: 0, L06: 0})]));
   assert.equal(joinSources([full, typed]).rows.length, 2);
 });
+
+test('ký tự xuống dòng mà Hub ghi dạng _x000D_ trong file Excel không hiện thành chữ', async () => {
+  const [sheet] = await readSheets(new File([await workbook([{name: 'Report', rows: [['HD1_x000D_\nhttps://hub', '_x0041_B', 'C26TVL_x1']]}])], 'a.xlsx'));
+  assert.deepEqual(sheet.rows[0].cells, ['HD1\r\nhttps://hub', 'AB', 'C26TVL_x1']);
+});
