@@ -288,7 +288,11 @@ export async function readSunPage(origin, path, columns, params) {
         records.some(row => !row || typeof row !== 'object' || !Object.hasOwn(row, 'REFERENCE') || !Object.hasOwn(row, 'VN_DESC2'))) {
       return {error: 'Daily Interface trả thiếu số dòng hoặc thiếu cột REFERENCE, VN_DESC2.'};
     }
-    return {total, rows: records.map(row => columns.map(key => ['string', 'number'].includes(typeof row[key]) ? row[key] : ''))};
+    // The page may head a column in another case than the service names it.
+    const plain = name => name.toLowerCase().replace(/[^a-z0-9]/g, ''), names = [...new Set(records.flatMap(row => Object.keys(row)))];
+    const keys = columns.map(column => names.includes(column) ? column : names.find(name => plain(name) === plain(column)) ?? '');
+    return {total, rows: records.map(row => keys.map(key => ['string', 'number'].includes(typeof row[key]) ? row[key] : '')),
+      found: columns.filter((_, index) => keys[index]), spare: names.filter(name => !keys.includes(name) && name !== 'TotalCount' && !name.startsWith('$'))};
   } catch {
     return {error: 'Hub từ chối hoặc trả CTB quá chậm. Kiểm tra phiên đăng nhập Hub rồi lấy lại.'};
   } finally {

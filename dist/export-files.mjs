@@ -1,4 +1,5 @@
 import {dateText, invoiceBelongs, parseAmount, periodInfo, upper} from './domain.mjs';
+import {rawColumns} from './raw-data.mjs';
 import {pendingSheet, rowNote, sheets} from './reconcile.mjs';
 import {centerTotals, checkLines, checkSummary, journal, paymentSheets, totalPub} from './reports.mjs';
 import {counted} from './retail.mjs';
@@ -209,3 +210,17 @@ export function periodWorkbook(result, vouchers, carried = []) {
 }
 
 export const journalWorkbook = (result, vouchers) => workbook([journalSheet(result, vouchers)]);
+
+// One loaded source as the page shows it, with every row. A date keeps its time only in a column that has times.
+function rawSheet(source, name) {
+  const columns = rawColumns(source).map(({name: head, kind, value}) => {
+    const values = source.rows.map(value), timed = kind === 'date' && values.some(item => item % 1 > 0), size = timed ? 16 : kind === 'date' ? 10
+      : values.reduce((most, item) => Math.max(most, typeof item === 'number' ? item.toLocaleString('en-US').length : String(item).length), 0);
+    return {head, width: Math.min(48, Math.max(head.length, size) + 4),
+      cells: values.map(item => kind === 'date' ? date(item, timed ? 'time' : 'date') : kind === 'money' && typeof item === 'number' ? money(item) : item)};
+  });
+  return {name, freeze: [1, 0], widths: columns.map(column => column.width), filter: 'A1:' + columnName(columns.length - 1) + (source.rows.length + 1),
+    rows: [band(columns.map(column => column.head), '345376'), ...source.rows.map((_, index) => columns.map(column => column.cells[index]))]};
+}
+
+export const rawWorkbook = (source, name) => workbook([rawSheet(source, name)]);

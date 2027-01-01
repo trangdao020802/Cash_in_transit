@@ -7,7 +7,7 @@ Web đối soát Payment List, RT01 và hóa đơn bán ra với tiền về tr�
 1. **Nạp dữ liệu**: chọn kỳ, bấm **Chọn thư mục** và chọn thư mục chứa các file đã xuất. Chỉ chọn một lần, trình duyệt nhớ thư mục.
 2. Xuất Payment List, RT01, CTB từ Hub và hóa đơn bán ra từ VNPT hoặc trang thuế vào thư mục đó, rồi quay lại web. Web tự đọc file mới. Nút **Cách lấy file** ở từng nguồn ghi các bước xuất theo kỳ đang mở.
 3. Để file RUN112 vào cùng thư mục. Web đọc sheet `RUN112`: tiêu đề ở dòng 7, dữ liệu từ dòng 8. Lọc xong không còn dòng nào thì web không nạp, và báo cột cùng giá trị đã loại các dòng đó.
-4. **Dữ liệu gốc**: xem lại các dòng đã nạp của từng nguồn, tìm theo mã, tên, ngày hoặc số tiền. Mã ở cột Contract code của Payment List và Order code của RT01 mở hồ sơ, phiếu trên Hub.
+4. **Dữ liệu gốc**: xem lại các dòng đã nạp của từng nguồn, tìm theo mã, tên, ngày hoặc số tiền. Mã ở cột Contract code của Payment List và Order code của RT01 mở hồ sơ, phiếu trên Hub. Nút **Tải cả bảng** tải bảng đang mở thành một file Excel riêng, ví dụ `CTB_12.26.xlsx`: đủ mọi dòng dù đang tìm kiếm, cùng cột với bảng trên web. Cột trống được ẩn, riêng CTB luôn đủ 30 cột như trên Hub.
 5. **Ghép BR**: xử lý các dòng cần kiểm tra. Mở một dòng chưa khớp, khung **Cách xử lý** ghi khoản đó đã có và còn thiếu ở đâu (PML hoặc RT01, VNPT, CTB, GL) rồi hướng dẫn từng bước. VNPT ở đây là hóa đơn bán ra lấy từ trang thuế. Hóa đơn và BR khác phương thức (ví dụ Hub ghi Card, BR ghi Trans) hoặc lệch tối đa 1.000 đ không tự ghép; khi cùng center và cùng số hóa đơn theo VN_DESC2, mở một trong hai dòng để ghép tay. Số lệch vẫn nằm trong CHECK. Tab **113 tháng này** gom các hóa đơn của Card, Trans và Cash được đưa vào 113. **Bút toán 113**: nhập số JV rồi tải file.
 6. **Kết quả**: tải file từng center (ZIP) hoặc file cả kỳ.
 
@@ -49,7 +49,7 @@ Mỗi center nộp tiền mặt vào một hoặc nhiều thứ cố định tro
 
 ## Tiện ích (tùy chọn)
 
-Máy được phép cài tiện ích **ZHN · Kết nối Hub** bản 2.6.0 (`dist/ZHN_Hub_Connect.zip`) thì trang **Nạp dữ liệu** hiện thêm chọn vùng, center và các nút lấy thẳng từ web, thay cho phần thư mục. Máy không có tiện ích thì trang không nhắc đến nó. Tiện ích đọc trang bằng phiên đăng nhập sẵn có của trình duyệt, không lưu và không gửi mật khẩu.
+Máy được phép cài tiện ích **ZHN · Kết nối Hub** bản 2.7.0 (`dist/ZHN_Hub_Connect.zip`) thì trang **Nạp dữ liệu** hiện thêm chọn vùng, center và các nút lấy thẳng từ web, thay cho phần thư mục. Máy không có tiện ích thì trang không nhắc đến nó. Tiện ích đọc trang bằng phiên đăng nhập sẵn có của trình duyệt, không lưu và không gửi mật khẩu.
 
 Tiện ích không tạo tab nào. Báo cáo Hub được mở trong một khung ẩn của tab Hub đang mở, đọc xong thì gỡ khung; trang trên tab đó giữ nguyên. Chưa có tab Hub hoặc phiên đã hết thì web nhắc mở hoặc đăng nhập rồi tự lấy tiếp.
 
@@ -58,6 +58,7 @@ Tiện ích không tạo tab nào. Báo cáo Hub được mở trong một khung
 - **Chỉ hóa đơn Paid**: tên tham số của bộ lọc E-invoice Status trên địa chỉ chưa biết, nên web đọc đủ dòng rồi chỉ giữ dòng có Invoice status là `Paid` và ghi số dòng Adjusted, Cancelled đã bỏ. File Payment List nạp tay cũng theo quy tắc này.
 - **Link hợp đồng**: lấy đúng địa chỉ Hub đã gắn trên mã CT hoặc DEP trong bảng Payment List, đọc ngay trong ô của mã. Địa chỉ phải ở máy chủ Hub, là trang contract hoặc deposit và có ID. Hợp đồng thu nhiều lần có thể có địa chỉ khác nhau ở từng lần, web giữ địa chỉ đầu tiên. Web không tự suy ra ID; mã nào không có link thì để chữ thường và lý do ghi dưới nguồn Payment List.
 - **Link phiếu**: cách đọc như trên với cột Order code của RT01, nhận mọi trang trên máy chủ Hub trừ chính trang báo cáo.
+- **CTB**: lấy đủ 30 cột của Daily Interface, từ REFERENCE đến L10, chỉ giữ dòng có mã BR. Hub không gửi cột nào, hoặc file nạp tay thiếu cột nào, thì ghi chú dưới nguồn CTB nêu tên cột đó. CTB nạp bằng bản web cũ chỉ có 7 cột: nạp lại một lần để có đủ.
 - **RT01 cần xử lý**: dòng có Price khác 0, Product code bắt đầu bằng B hoặc PT, chưa có E-invoice và Status là Paid. Mã AE có Price khác 0 (đã Paid hoặc đã có hóa đơn) được nhắc sửa TK thành 632. Hai loại này chỉ để theo dõi, chưa cộng vào Card, Trans, Cash khi chưa có số hóa đơn.
 - **RT01**: dùng cùng CenterId và thử các tên tham số cỡ trang thường gặp, không được thì lật từng trang. Trang không lọc theo center thì web tải cả vùng rồi giữ center đã chọn.
 - Khi lỗi, mục **Chi tiết kỹ thuật** mô tả cấu tạo trang (số bảng, nút trang, tên tham số), không có dữ liệu khách hàng.

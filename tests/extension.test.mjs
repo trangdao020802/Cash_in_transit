@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {after, before, test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {readSource} from '../dist/sources.mjs';
+import {ctbColumns, readSource} from '../dist/sources.mjs';
 import {readTable} from '../integration/hub-extension/pages.js';
 import {readSheets} from '../dist/workbook.mjs';
 import {available, hurry, openBrowser, site} from './browser.mjs';
@@ -300,6 +300,19 @@ test('CTB lấy cả AHN và ATH', {skip, timeout: 60000}, async () => {
   const source = read('ctb', result);
   assert.equal(source.rows.length, web.data.ledger.length);
   assert.deepEqual([...new Set(source.rows.map(row => row.business))], ['AHN', 'ATH']);
+  assert.deepEqual(result.headers, [...ctbColumns]);
+  assert.deepEqual([result.notes.filter(note => /cột/.test(note)), source.notes], [[], []]);
+  const [first] = web.data.ledger;
+  assert.deepEqual(source.rows[0].raw, [first.REFERENCE, '0102026', first.T_DATE, '', first.ACCOUNT_CODE, first.MAIN_DESC, 'Thu tiền học phí', first.VN_DESC2, 'MA02', '', '', first.D_C, 'CTB', '', 1, '', '', '', first.BASE_AMOUNT, 'KHOA1',
+    'MA01', '0', 'MA03', '0', '0', '0', first.L07, 'TUIT01', 'MA09', first.L10]);
+
+  // A column that the Hub calls something else is named, together with the names that are left over.
+  const kept = web.data.ledger.map(row => ({...row}));
+  for (const row of web.data.ledger) { row.COURSE_ID = row.COURSE; delete row.COURSE; }
+  const other = await quietly(page, {...hub, source: 'ctb'});
+  web.data.ledger.splice(0, Infinity, ...kept);
+  assert.match(other.notes.at(-1), /^Hub gọi các cột còn lại là: COURSE_ID\.$/);
+  assert.match(read('ctb', other).notes[0], /^CTB không có 1 cột nên để trống: COURSE\.$/);
   await page.close();
 });
 

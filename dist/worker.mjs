@@ -2,16 +2,17 @@ import {assignCashDays, parseDays, readCashDays} from './cash-days.mjs';
 import {builtDirectory, directoryVersion} from './center-directory.mjs';
 import {centerIds, regions} from './centers.mjs';
 import {clean, monthLabel, periodInfo, serialOf, upper, words} from './domain.mjs';
-import {centerBundle, journalWorkbook, periodWorkbook} from './export-files.mjs';
+import {centerBundle, journalWorkbook, periodWorkbook, rawWorkbook} from './export-files.mjs';
 import {choose, inspect, keepCells, lookVersion, shareOf} from './folder.mjs';
 import {voidStates} from './hub-protocol.mjs';
 import {centerTotals, carryList, checkSummary, defaultVoucher, journal, settleCarried, totalPub} from './reports.mjs';
-import {rawTable} from './raw-data.mjs';
+import {lacksColumns, rawTable} from './raw-data.mjs';
 import {emptyDecisions, missingFields, receiptChoices, reconcile} from './reconcile.mjs';
 import {joinSources, mergeInvoices, readDirectory, readSource, sourceLabel} from './sources.mjs';
 import {readSheets} from './workbook.mjs';
 
 const slots = {pml: 'pml', retail: 'retail', ctb: 'ctb', gl: 'gl', hd1: 'hd', hd2: 'hd'};
+const rawFiles = {pml: 'PAYMENT_LIST', retail: 'RT01', ctb: 'CTB', gl: 'RUN112', hd1: 'HOA_DON_TK1', hd2: 'HOA_DON_TK2'};
 const fields = ['series', 'account', 'l07', 'prefix', 'alias', 'business', 'cashDays'];
 const now = new Date();
 const today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
@@ -253,8 +254,9 @@ async function gather({files, force = false, origin = 'folder'}, progress) {
   const known = files.map((file, index) => ({...looked[keys[index]], key: keys[index], name: file.name, time: file.lastModified, file}));
   const picks = choose(known), loaded = [], failed = {}, kept = new Set();
   for (const [kind, parts] of Object.entries(picks)) {
-    const metas = Object.keys(slots).filter(slot => slots[slot] === kind && space.slots[slot]).map(slot => space.slots[slot].meta);
-    const chosen = metas.filter(meta => meta.origin !== 'folder'), used = new Set(space.used?.[kind]);
+    const held = Object.keys(slots).filter(slot => slots[slot] === kind && space.slots[slot]).map(slot => space.slots[slot]), metas = held.map(({meta}) => meta);
+    // What an earlier version of the site read from these files without all its columns is read again.
+    const chosen = metas.filter(meta => meta.origin !== 'folder'), used = new Set(held.some(({source}) => lacksColumns(source)) ? [] : space.used?.[kind]);
     if (!force && chosen.some(meta => meta.at > Math.max(...parts.map(part => part.time)))) {
       kept.add(kind);
       continue;
@@ -430,21 +432,26 @@ const actions = {
   }
 };
 
+function loadedSlot(slot) {
+  const loaded = space.slots[slot];
+  if (!loaded) throw Error('Nguồn này chưa được nạp.');
+  return loaded;
+}
+
 const readers = {
   choices: ({id}) => receiptChoices(result, id),
   raw({slot, query, page}) {
-    const loaded = space.slots[slot];
-    if (!loaded) throw Error('Nguồn này chưa được nạp.');
-    return rawTable(loaded.source, {query, page}, loaded.links);
+    const {source, links} = loadedSlot(slot);
+    return rawTable(source, {query, page}, links);
   },
-  async download({what, codes}, progress) {
+  async download({what, codes, slot}, progress) {
+    const tag = space.period.slice(5) + '.' + space.period.slice(2, 4), type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    if (what === 'raw') return {name: rawFiles[slot] + '_' + tag + '.xlsx', type, bytes: await rawWorkbook(loadedSlot(slot).source, rawFiles[slot])};
     if (!result) throw Error('Nạp Payment List trước khi tải file.');
-    const tag = space.period.slice(5) + '.' + space.period.slice(2, 4);
     if (what === 'centers') {
       const bytes = await centerBundle(result, currentSources(), codes, regionOf, (index, count, code) => progress('Lập file ' + code + ' · ' + index + '/' + count));
       return {name: 'PML_TOTAL_PUB_' + tag + '.zip', type: 'application/zip', bytes};
     }
-    const type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     if (what === 'journal') return {name: 'TIEN_DANG_CHUYEN_' + tag + '.xlsx', type, bytes: await journalWorkbook(result, space.vouchers)};
     return {name: 'DOI_SOAT_' + tag + '.xlsx', type, bytes: await periodWorkbook(result, space.vouchers, settleCarried(carried, space.slots.ctb?.source.rows ?? []))};
   }

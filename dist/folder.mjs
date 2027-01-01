@@ -4,7 +4,7 @@ import {locateSource, readSource, sourceKinds} from './sources.mjs';
 
 // What is remembered about a file is dropped when this number changes. Raise it with every change
 // to how a file is recognized or read.
-export const lookVersion = 1;
+export const lookVersion = 2;
 
 // Files of one source share the work by these: a newer file replaces an older one only for the
 // centers, invoice series or regions that it holds itself.

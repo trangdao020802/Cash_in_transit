@@ -5,7 +5,7 @@ import {regions} from '../dist/centers.mjs';
 import {joinSources, mergeInvoices, pmlColumns, readDirectory} from '../dist/sources.mjs';
 import {readSheets} from '../dist/workbook.mjs';
 import {workbook} from '../dist/xlsx-export.mjs';
-import {day, hdRow, hdSheets, glRow, glSheets, pmlRow, pmlSheets, read, retailRow, retailSheets, ctbRow, ctbSheets} from './fixtures.mjs';
+import {day, hdRow, hdSheets, glRow, glSheets, pmlRow, pmlSheets, read, retailRow, retailSheets, ctbFull, ctbLine, ctbRow, ctbSheets} from './fixtures.mjs';
 
 test('Payment List tìm đúng dòng tiêu đề và đọc số tiền dạng chữ', () => {
   const source = read('pml', pmlSheets([pmlRow('HN5.NVL', '05/10/2026 09:30', 12, '7,200,000', 'Cash')]));
@@ -172,4 +172,16 @@ test('danh mục ghi sẵn trong web: mỗi center một dòng, đủ L07, TK 13
     assert.ok(center.l07 && center.account && center.business && center.prefix, center.code);
   }
   assert.equal(builtDirectory.filter(center => center.series).length, 30);
+});
+
+test('CTB thiếu cột thì ghi rõ cột nào để trống; gộp hai file không báo hai lần và không đếm dòng hai lần', () => {
+  const full = read('ctb', ctbFull([ctbLine('BRV1', 'A'), ctbLine('BRV1', 'A', {COURSE: 'KHOA2'})]));
+  assert.deepEqual(full.notes, []);
+  assert.deepEqual([full.rows[0].ref, full.rows[0].token, full.rows[0].l07, full.rows[0].side, full.rows[0].date, full.rows[0].business], ['BRV1', 'A', 'HN0005.NVL', 'D', day(5), 'AHN']);
+  const north = read('ctb', ctbSheets([ctbRow('BRV1', 'A')])), south = read('ctb', ctbSheets([ctbRow('BRV2', 'B')]));
+  assert.match(north.notes[0], /^CTB không có 24 cột nên để trống: Period, DUE_DATE, ACCOUNT_CODE, .*L09\.$/);
+  assert.equal(joinSources([north, south]).notes.length, 1);
+  // The same line read from a text file and from a spreadsheet is one line; another course is another line.
+  const typed = read('ctb', ctbFull([ctbLine('BRV1', 'A', {T_DATE: 5102026, Period: 102026, BASE_AMOUNT: 12345000, ASSET_QTY: 1, L02: 0, L04: 0, L05: 0, L06: 0})]));
+  assert.equal(joinSources([full, typed]).rows.length, 2);
 });

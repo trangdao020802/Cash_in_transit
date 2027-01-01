@@ -1,5 +1,5 @@
 import {serialOf} from '../dist/domain.mjs';
-import {hdColumns, pmlColumns, readSource, retailColumns} from '../dist/sources.mjs';
+import {ctbColumns, hdColumns, pmlColumns, readSource, retailColumns} from '../dist/sources.mjs';
 
 export const period = '2026-10';
 export const day = (d, month = 10) => serialOf(2026, month, d);
@@ -29,6 +29,10 @@ export const glTable = rows => [['BU', 'AHN+ATH'], ['PERRIOD', '10/2026'], ['Acc
 export const glSheets = rows => sheet('RUN112', glTable(rows));
 export const ctbRow = (ref, token, l07 = 'HN0005.NVL', side = 'C', date = 5102026) => [ref, date, token, side, l07, 'AHN'];
 export const ctbSheets = rows => sheet('CTB', [['REFERENCE', 'T_DATE', 'VN_DESC2', 'D_C', 'L07', 'L10'], ...rows]);
+// One line with every column of the Daily Interface, the way the Hub writes it.
+export const ctbLine = (ref, token, extra = {}) => place(ctbColumns, {REFERENCE: ref, Period: '0102026', T_DATE: '05102026', MAIN_DESC: 'Tuition Bank Transfer NVL', VN_DESC1: 'Thu tiền học phí', VN_DESC2: token,
+  VN_DESC3: 'MA02', D_C: 'D', JOURNAL_TYPE: 'CTB', ASSET_QTY: '1', BASE_AMOUNT: '12,345,000', COURSE: 'KHOA1', L01: 'MA01', L02: '0', L03: 'MA03', L04: '0', L05: '0', L06: '0', L07: 'HN0005.NVL', L08: 'TUIT01', L09: 'MA09', L10: 'AHN', ...extra});
+export const ctbFull = rows => sheet('CTB', [ctbColumns, ...rows]);
 
 export const read = (kind, sheets, at = period) => readSource(kind, sheets, at, kind);
 export const sources = ({pml = [], retail = [], hd = [], gl, ctb}, at = period) => ({

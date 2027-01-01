@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import {after, before, test} from 'node:test';
 import {choose, inspect} from '../dist/folder.mjs';
+import {ctbColumns} from '../dist/sources.mjs';
 import {workbook} from '../dist/xlsx-export.mjs';
 import {available, openPlain, site} from './browser.mjs';
-import {ctbRow, ctbSheets, day, glRow, glSheets, hdRow, hdSheets, period, pmlRow, pmlSheets, retailRow, retailSheets} from './fixtures.mjs';
+import {ctbFull, ctbLine, ctbRow, ctbSheets, day, glRow, glSheets, hdRow, hdSheets, period, pmlRow, pmlSheets, retailRow, retailSheets} from './fixtures.mjs';
 import {mockWeb} from './mock-web.mjs';
 
 const look = (sheets, at = period) => inspect(sheets, at, 'x');
@@ -151,6 +152,45 @@ test('chọn nhiều file một lúc khi không dùng thư mục; file lỗi đ�
     assert.ok(await page.locator('.drawer li').count() > 0, slot);
     await page.click('.drawer [data-close]');
   }
+  assert.deepEqual(errors, []);
+});
+
+test('CTB lưu từ bản web cũ: trang Dữ liệu gốc báo thiếu cột, có thư mục thì tự đọc lại cho đủ', {skip, timeout: 60000}, async () => {
+  // Leaves in the browser what the earlier version of the site kept of CTB.
+  const age = origin => page.evaluate(origin => new Promise((resolve, reject) => {
+    const request = indexedDB.open('zhn-reconciliation');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const base = request.result, store = base.transaction('workspace', 'readwrite').objectStore('workspace'), key = 'v2:period:2026-10', read = store.get(key);
+      read.onsuccess = () => {
+        const space = read.result, {source, meta} = space.slots.ctb;
+        for (const row of source.rows) delete row.raw;
+        meta.origin = origin;
+        store.put(space, key).onsuccess = () => { base.close(); resolve(); };
+      };
+    };
+  }), origin);
+  const note = () => page.locator('#raw-list .control-note').count();
+  const show = async () => {
+    await page.goto(site + '#data');
+    await page.reload();
+    await page.click('.tab-row [data-value="ctb"]');
+    await page.waitForFunction(() => document.querySelector('.raw-table thead')?.innerText.includes('VN_DESC2'));
+    return page.locator('.raw-table thead th').allTextContents();
+  };
+  await age('file');
+  assert.deepEqual(await show(), [...ctbColumns]);
+  assert.match(await page.locator('#raw-list .control-note').innerText(), /đủ 30 cột[\s\S]*Nạp lại CTB/);
+  await drop('ctb AHN.xlsx', ctbFull([ctbLine('BRV1', 'NVL0510202600000001')]));
+  await page.goto(site + '#load');
+  await page.reload();
+  await loaded('ctb', 1);
+  await age('folder');
+  await show();
+  await page.waitForFunction(() => document.querySelector('.raw-table tbody')?.innerText.includes('KHOA1'));
+  assert.equal(await note(), 0);
+  await page.goto(site + '#load');
+  await page.waitForSelector('.source-lines');
   assert.deepEqual(errors, []);
 });
 
